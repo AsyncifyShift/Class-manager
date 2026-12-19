@@ -1,0 +1,227 @@
+package com.example.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import kotlinx.coroutines.flow.Flow
+import org.json.JSONArray
+import org.json.JSONObject
+
+@Entity(tableName = "cached_profiles")
+data class CachedProfileEntity(
+    @PrimaryKey val userId: String,
+    val displayName: String,
+    val schoolName: String,
+    val email: String,
+    val themeMode: String,
+    val starterSeeded: Boolean,
+)
+
+@Entity(tableName = "cached_standards")
+data class CachedStandardEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val name: String,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+)
+
+@Entity(tableName = "cached_subjects")
+data class CachedSubjectEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val standardId: String,
+    val name: String,
+    val maxMarks: Int,
+    val sortOrder: Int,
+)
+
+@Entity(tableName = "cached_students")
+data class CachedStudentEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val standardId: String,
+    val name: String,
+    val subjectIdsJson: String,
+    val rollOrder: Int,
+)
+
+@Entity(tableName = "cached_attendance")
+data class CachedAttendanceEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val standardId: String,
+    val title: String,
+    val subjectName: String,
+    val date: String,
+    val recordsJson: String,
+    val updatedAtMillis: Long,
+)
+
+@Entity(tableName = "cached_tests")
+data class CachedTestEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val standardId: String,
+    val className: String,
+    val testName: String,
+    val date: String,
+    val subjectMaxMarksJson: String,
+    val marksJson: String,
+    val updatedAtMillis: Long,
+)
+
+@Dao
+interface ClassDao {
+    @Query("SELECT * FROM cached_profiles WHERE userId = :userId LIMIT 1")
+    fun observeProfile(userId: String): Flow<CachedProfileEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfile(profile: CachedProfileEntity)
+
+    @Query("SELECT * FROM cached_standards WHERE userId = :userId ORDER BY createdAtMillis ASC")
+    fun observeStandards(userId: String): Flow<List<CachedStandardEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStandards(items: List<CachedStandardEntity>)
+
+    @Query("DELETE FROM cached_standards WHERE userId = :userId")
+    suspend fun clearStandards(userId: String)
+
+    @Query("DELETE FROM cached_standards WHERE userId = :userId AND id = :id")
+    suspend fun deleteStandard(userId: String, id: String)
+
+    @Query("SELECT * FROM cached_subjects WHERE userId = :userId ORDER BY sortOrder ASC, name ASC")
+    fun observeSubjects(userId: String): Flow<List<CachedSubjectEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubjects(items: List<CachedSubjectEntity>)
+
+    @Query("DELETE FROM cached_subjects WHERE userId = :userId")
+    suspend fun clearSubjects(userId: String)
+
+    @Query("DELETE FROM cached_subjects WHERE userId = :userId AND id = :id")
+    suspend fun deleteSubject(userId: String, id: String)
+
+    @Query("SELECT * FROM cached_students WHERE userId = :userId ORDER BY rollOrder ASC, name ASC")
+    fun observeStudents(userId: String): Flow<List<CachedStudentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudents(items: List<CachedStudentEntity>)
+
+    @Query("DELETE FROM cached_students WHERE userId = :userId")
+    suspend fun clearStudents(userId: String)
+
+    @Query("DELETE FROM cached_students WHERE userId = :userId AND id = :id")
+    suspend fun deleteStudent(userId: String, id: String)
+
+    @Query("SELECT * FROM cached_attendance WHERE userId = :userId ORDER BY date DESC, updatedAtMillis DESC")
+    fun observeAttendance(userId: String): Flow<List<CachedAttendanceEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAttendance(items: List<CachedAttendanceEntity>)
+
+    @Query("DELETE FROM cached_attendance WHERE userId = :userId")
+    suspend fun clearAttendance(userId: String)
+
+    @Query("DELETE FROM cached_attendance WHERE userId = :userId AND id = :id")
+    suspend fun deleteAttendance(userId: String, id: String)
+
+    @Query("SELECT * FROM cached_tests WHERE userId = :userId ORDER BY date DESC, updatedAtMillis DESC")
+    fun observeTests(userId: String): Flow<List<CachedTestEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTests(items: List<CachedTestEntity>)
+
+    @Query("DELETE FROM cached_tests WHERE userId = :userId")
+    suspend fun clearTests(userId: String)
+
+    @Query("DELETE FROM cached_tests WHERE userId = :userId AND id = :id")
+    suspend fun deleteTest(userId: String, id: String)
+
+    @Query("DELETE FROM cached_profiles WHERE userId = :userId")
+    suspend fun clearProfile(userId: String)
+}
+
+@Database(
+    entities = [
+        CachedProfileEntity::class,
+        CachedStandardEntity::class,
+        CachedSubjectEntity::class,
+        CachedStudentEntity::class,
+        CachedAttendanceEntity::class,
+        CachedTestEntity::class,
+    ],
+    version = 1,
+    exportSchema = false,
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun classDao(): ClassDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: AppDatabase? = null
+
+        fun getInstance(context: Context): AppDatabase =
+            INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "class_management_cache.db",
+                ).fallbackToDestructiveMigration(dropAllTables = true).build().also { INSTANCE = it }
+            }
+    }
+}
+
+// ---- Lightweight JSON converters for Room fields ----
+
+internal object CacheJson {
+    fun encodeStringList(list: List<String>): String =
+        JSONArray(list).toString()
+
+    fun decodeStringList(raw: String): List<String> = try {
+        val arr = JSONArray(raw)
+        List(arr.length()) { arr.optString(it) }.filter { it.isNotEmpty() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    fun encodeStringMap(map: Map<String, String>): String =
+        JSONObject().apply {
+            map.forEach { (k, v) -> put(k, v) }
+        }.toString()
+
+    fun decodeStringMap(raw: String): Map<String, String> = try {
+        val obj = JSONObject(raw)
+        buildMap {
+            obj.keys().forEach { key ->
+                put(key, obj.optString(key))
+            }
+        }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    fun encodeIntMap(map: Map<String, Int>): String =
+        JSONObject().apply {
+            map.forEach { (k, v) -> put(k, v) }
+        }.toString()
+
+    fun decodeIntMap(raw: String): Map<String, Int> = try {
+        val obj = JSONObject(raw)
+        buildMap {
+            obj.keys().forEach { key ->
+                put(key, obj.optInt(key, 100))
+            }
+        }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+}

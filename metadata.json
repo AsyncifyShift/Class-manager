@@ -1,0 +1,6 @@
+{
+  "name": "Class Management",
+  "description": "Manage classes, students, attendance sheets, marks posters, and high-res shareable PNG exports with cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

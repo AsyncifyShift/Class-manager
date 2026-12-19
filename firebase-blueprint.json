@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "TeacherProfile": {
+      "title": "TeacherProfile",
+      "description": "Private teacher profile and preferences scoped to the signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Teacher display name (1-80 chars)." },
+        "schoolName": { "type": "string", "description": "Optional school or institution name (0-120 chars)." },
+        "email": { "type": "string", "description": "Optional Google account email (0-160 chars)." },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"], "description": "Selected app theme mode." },
+        "starterSeeded": { "type": "boolean", "description": "Whether initial Science 12th starter data was seeded." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when created." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when last updated." }
+      },
+      "required": ["userId", "displayName", "schoolName", "themeMode", "starterSeeded", "createdAt", "updatedAt"]
+    },
+    "StandardDoc": {
+      "title": "StandardDoc",
+      "description": "A class or standard managed by a teacher (e.g. Science 12th).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string", "description": "Standard display name (1-80 chars)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
+    },
+    "SubjectDoc": {
+      "title": "SubjectDoc",
+      "description": "A subject belonging to a standard with editable max marks.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "standardId": { "type": "string" },
+        "name": { "type": "string", "description": "Subject name (1-60 chars)." },
+        "maxMarks": { "type": "integer", "description": "Default max marks (1-10000)." },
+        "sortOrder": { "type": "integer", "description": "Display order index (0-10000)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "standardId", "name", "maxMarks", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "StudentDoc": {
+      "title": "StudentDoc",
+      "description": "A student enrolled in a specific standard and assigned subjects.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "standardId": { "type": "string" },
+        "name": { "type": "string", "description": "Student full name (1-100 chars)." },
+        "subjectIds": { "type": "array", "description": "Assigned subject IDs (max 50)." },
+        "rollOrder": { "type": "integer", "description": "Roll ordering index (0-100000)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "standardId", "name", "subjectIds", "rollOrder", "createdAt", "updatedAt"]
+    },
+    "AttendanceSheetDoc": {
+      "title": "AttendanceSheetDoc",
+      "description": "A dated attendance sheet for a standard.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "standardId": { "type": "string" },
+        "title": { "type": "string", "description": "Sheet title (1-120 chars)." },
+        "subjectName": { "type": "string", "description": "Subject label or empty for full class (0-80 chars)." },
+        "date": { "type": "string", "description": "ISO date YYYY-MM-DD (1-20 chars)." },
+        "records": { "type": "object", "description": "Map of studentId to P or A (max 500 entries)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "standardId", "title", "subjectName", "date", "records", "createdAt", "updatedAt"]
+    },
+    "TestRecordDoc": {
+      "title": "TestRecordDoc",
+      "description": "A marks poster test record for a standard.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "standardId": { "type": "string" },
+        "className": { "type": "string", "description": "Poster class heading (0-100 chars)." },
+        "testName": { "type": "string", "description": "Test title e.g. Unit Test 1 (1-120 chars)." },
+        "date": { "type": "string", "description": "ISO date YYYY-MM-DD (0-20 chars)." },
+        "subjectMaxMarks": { "type": "object", "description": "Map of subjectId to max marks integer (max 60)." },
+        "marks": { "type": "object", "description": "Map of subjectId__studentId to mark string (max 5000)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "standardId", "className", "testName", "date", "subjectMaxMarks", "marks", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/TeacherProfile" },
+      "description": "Private teacher profile document."
+    },
+    "/users/{userId}/standards/{standardId}": {
+      "schema": { "$ref": "#/entities/StandardDoc" },
+      "description": "Teacher's classes/standards."
+    },
+    "/users/{userId}/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/SubjectDoc" },
+      "description": "Subjects per standard."
+    },
+    "/users/{userId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentDoc" },
+      "description": "Students per standard."
+    },
+    "/users/{userId}/attendance/{sheetId}": {
+      "schema": { "$ref": "#/entities/AttendanceSheetDoc" },
+      "description": "Attendance sheets per standard."
+    },
+    "/users/{userId}/tests/{testId}": {
+      "schema": { "$ref": "#/entities/TestRecordDoc" },
+      "description": "Marks poster test records per standard."
+    }
+  }
+}
