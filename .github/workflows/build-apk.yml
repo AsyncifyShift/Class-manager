@@ -59,6 +59,44 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Set up Android SDK 37
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found at: ${SDK_ROOT}"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          if command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          elif [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            FOUND="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            if [ -n "$FOUND" ] && [ -x "$FOUND" ]; then
+              SDKMANAGER="$FOUND"
+            fi
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under ${SDK_ROOT}."
+            exit 1
+          fi
+
+          echo "Using sdkmanager: ${SDKMANAGER}"
+          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "build-tools;37.0.0" \
+            "platforms;android-37.0"
+
       - name: Create temporary debug keystore
         shell: bash
         run: |
@@ -70,8 +108,8 @@ jobs:
           fi
 
           if [ ! -f ./debug.keystore ]; then
-            "$KEYTOOL_BIN" -genkeypair \
-              -v \
+            KEYTOOL_LOG="$(mktemp "${RUNNER_TEMP}/keytool-XXXXXX.log")"
+            if ! "$KEYTOOL_BIN" -genkeypair \
               -keystore ./debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -80,7 +118,13 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -noprompt > /dev/null 2>&1
+              -noprompt > "$KEYTOOL_LOG" 2>&1; then
+              echo "::error::keytool failed to create ./debug.keystore:"
+              cat "$KEYTOOL_LOG"
+              rm -f "$KEYTOOL_LOG"
+              exit 1
+            fi
+            rm -f "$KEYTOOL_LOG"
           fi
 
           if [ ! -f ./debug.keystore ] || [ ! -s ./debug.keystore ]; then

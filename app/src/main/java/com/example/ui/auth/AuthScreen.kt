@@ -378,7 +378,7 @@ fun AuthScreen(
                                 scope = scope,
                                 onAuthCancelled = {
                                     isLoading = false
-                                    errorMessage = "Sign-in was cancelled. Please select a Google account to continue."
+                                    errorMessage = "Google Sign-In was cancelled. Retry choosing your account, or if using a GitHub-built APK, register that build's SHA-1 fingerprint in Firebase Console."
                                 },
                             )
                         },
