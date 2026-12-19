@@ -371,20 +371,64 @@ class ClassViewModel(
                 feeDueDate = feeDueDate,
                 userId = currentUserId,
             )
-            if (res.isFailure) {
+            if (res.isSuccess) {
+                emitMessage("Saved fees for ${student.name}")
+            } else {
                 emitMessage("Could not save fee details.")
             }
         }
     }
 
-    fun bulkSetStandardFees(standardId: String, totalFees: Double, feeDueDate: String) {
+    fun addStudentFeePayment(
+        student: StudentItem,
+        amount: Double,
+        feeDueDate: String? = null,
+    ) {
+        if (amount <= 0.0) {
+            emitMessage("Enter a payment amount greater than 0.")
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.addStudentFeePayment(
+                studentId = student.id,
+                amount = amount,
+                feeDueDate = feeDueDate,
+                userId = currentUserId,
+            )
+            val updatedPaid = res.getOrNull()
+            if (updatedPaid != null) {
+                val formatted = com.example.data.formatFeeAmount(amount)
+                emitMessage("Added $formatted payment for ${student.name}")
+            } else {
+                emitMessage("Could not add fee payment.")
+            }
+        }
+    }
+
+    fun bulkSetStandardFees(
+        standardId: String,
+        totalFees: Double,
+        feeDueDate: String,
+        onlyUnset: Boolean = false,
+    ) {
         val students = dataState.value.students.filter { it.standardId == standardId }
         viewModelScope.launch {
-            val res = repository.bulkSetStandardFees(students, totalFees, feeDueDate, currentUserId)
-            emitMessage(
-                if (res.isSuccess) "Updated fees for ${students.size} students"
-                else "Could not update fees"
+            val res = repository.bulkSetStandardFees(
+                students = students,
+                totalFees = totalFees,
+                feeDueDate = feeDueDate,
+                onlyUnset = onlyUnset,
+                userId = currentUserId,
             )
+            val count = res.getOrNull()
+            if (count != null) {
+                emitMessage(
+                    if (count == 0) "All students already have fees set"
+                    else "Updated fees for $count student${if (count == 1) "" else "s"}"
+                )
+            } else {
+                emitMessage("Could not update fees")
+            }
         }
     }
 

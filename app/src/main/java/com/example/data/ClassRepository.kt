@@ -494,15 +494,38 @@ class ClassRepository(
         )
     }
 
+    suspend fun addStudentFeePayment(
+        studentId: String,
+        amount: Double,
+        feeDueDate: String? = null,
+        userId: String = LOCAL_USER_ID,
+    ): Result<Double> = runLocalWriteResult {
+        val cleanAmount = amount.coerceAtLeast(0.0)
+        val existing = dao.getStudentById(userId, studentId)
+            ?: throw IllegalStateException("Student not found.")
+        val newPaid = (existing.paidFees + cleanAmount).coerceAtLeast(0.0)
+        dao.upsertStudents(
+            listOf(
+                existing.copy(
+                    paidFees = newPaid,
+                    feeDueDate = feeDueDate?.trim()?.take(30) ?: existing.feeDueDate,
+                )
+            )
+        )
+        newPaid
+    }
+
     suspend fun bulkSetStandardFees(
         students: List<StudentItem>,
         totalFees: Double,
         feeDueDate: String,
+        onlyUnset: Boolean = false,
         userId: String = LOCAL_USER_ID,
-    ): Result<Unit> = runLocalWrite {
+    ): Result<Int> = runLocalWriteResult {
         val cleanTotal = totalFees.coerceAtLeast(0.0)
         val cleanDue = feeDueDate.trim().take(30)
-        val updated = students.map { s ->
+        val targets = if (onlyUnset) students.filter { it.totalFees <= 0.0 } else students
+        val updated = targets.map { s ->
             CachedStudentEntity(
                 id = s.id,
                 userId = userId,
@@ -513,12 +536,13 @@ class ClassRepository(
                 parentPhone = s.parentPhone,
                 totalFees = cleanTotal,
                 paidFees = s.paidFees,
-                feeDueDate = cleanDue,
+                feeDueDate = if (cleanDue.isNotEmpty() || !onlyUnset) cleanDue else s.feeDueDate,
             )
         }
         if (updated.isNotEmpty()) {
             dao.upsertStudents(updated)
         }
+        updated.size
     }
 
     suspend fun deleteStudentCascade(

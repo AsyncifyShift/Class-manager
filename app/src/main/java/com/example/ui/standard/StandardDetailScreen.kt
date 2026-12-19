@@ -70,7 +70,8 @@ fun StandardDetailScreen(
     onBulkAddStudents: (String, List<String>) -> Unit,
     onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
     onUpdateStudentFees: (StudentItem, String, Double, Double, String) -> Unit,
-    onBulkSetFees: (Double, String) -> Unit,
+    onAddFeePayment: (StudentItem, Double, String?) -> Unit,
+    onBulkSetFees: (Double, String, Boolean) -> Unit,
     onDeleteStudent: (StudentItem) -> Unit,
     onAddSubject: (String, Int, List<String>) -> Unit,
     onUpdateSubject: (SubjectItem, String, Int, Set<String>) -> Unit,
@@ -235,6 +236,7 @@ fun StandardDetailScreen(
                         standardName = standard.name,
                         students = students,
                         onUpdateStudentFees = onUpdateStudentFees,
+                        onAddFeePayment = onAddFeePayment,
                         onBulkSetFees = onBulkSetFees,
                         onMessage = onMessage,
                     )

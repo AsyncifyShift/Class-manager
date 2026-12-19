@@ -141,7 +141,12 @@ private fun ClassManagementApp(
                         onUpdateStudentFees = { stu, phone, total, paid, due ->
                             vm.updateStudentFees(stu, phone, total, paid, due)
                         },
-                        onBulkSetFees = { total, due -> vm.bulkSetStandardFees(stdId, total, due) },
+                        onAddFeePayment = { stu, amount, note ->
+                            vm.addStudentFeePayment(stu, amount, note)
+                        },
+                        onBulkSetFees = { total, due, onlyUnset ->
+                            vm.bulkSetStandardFees(stdId, total, due, onlyUnset)
+                        },
                         onDeleteStudent = { stu -> vm.deleteStudent(stu) },
                         onAddSubject = { name, max, assigned -> vm.addSubject(stdId, name, max, assigned) },
                         onUpdateSubject = { sub, name, max, assigned -> vm.updateSubjectAndEnrollment(sub, name, max, assigned) },
@@ -164,6 +169,15 @@ private fun ClassManagementApp(
                         onOpenStandardFees = { stdId ->
                             standardInitialTab = 3
                             vm.openStandard(stdId)
+                        },
+                        onUpdateStudentFees = { stu, phone, total, paid, due ->
+                            vm.updateStudentFees(stu, phone, total, paid, due)
+                        },
+                        onAddFeePayment = { stu, amount, note ->
+                            vm.addStudentFeePayment(stu, amount, note)
+                        },
+                        onBulkSetFees = { stdId, total, due, onlyUnset ->
+                            vm.bulkSetStandardFees(stdId, total, due, onlyUnset)
                         },
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                     )
