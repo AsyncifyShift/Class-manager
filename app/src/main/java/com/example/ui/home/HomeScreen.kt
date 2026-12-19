@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.DarkMode
@@ -41,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,12 +58,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.FeeStats
 import com.example.data.StandardItem
 import com.example.data.ThemeMode
+import com.example.data.computeFeeStats
+import com.example.data.formatFeeAmount
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatTile
@@ -76,6 +82,7 @@ fun HomeScreen(
     isDarkNow: Boolean,
     onToggleTheme: () -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenFeesOverview: () -> Unit,
     onOpenStandard: (String) -> Unit,
     onAddStandard: (String) -> Unit,
     onRenameStandard: (String, String) -> Unit,
@@ -87,6 +94,7 @@ fun HomeScreen(
 
     val teacherName = snapshot.profile?.displayName?.ifBlank { "Teacher" } ?: "Teacher"
     val schoolName = snapshot.profile?.schoolName.orEmpty()
+    val overallFeeStats = remember(snapshot.students) { computeFeeStats(snapshot.students) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -237,6 +245,15 @@ fun HomeScreen(
                     }
                 }
 
+                // Class-wise Fees Overview Shortcut
+                item(key = "fees_overview_card") {
+                    FeesOverviewBannerCard(
+                        stats = overallFeeStats,
+                        standardCount = snapshot.standards.size,
+                        onClick = onOpenFeesOverview,
+                    )
+                }
+
                 item(key = "section_label") {
                     Text(
                         text = "Your Standards",
@@ -258,10 +275,12 @@ fun HomeScreen(
                     }
                 } else {
                     items(snapshot.standards, key = { it.id }) { standard ->
-                        val studentCount = snapshot.students.count { it.standardId == standard.id }
+                        val classStudents = snapshot.students.filter { it.standardId == standard.id }
+                        val studentCount = classStudents.size
                         val subjectCount = snapshot.subjects.count { it.standardId == standard.id }
                         val sheetCount = snapshot.attendanceSheets.count { it.standardId == standard.id }
                         val testCount = snapshot.tests.count { it.standardId == standard.id }
+                        val feeStats = computeFeeStats(classStudents)
 
                         StandardCard(
                             standard = standard,
@@ -269,6 +288,7 @@ fun HomeScreen(
                             subjectCount = subjectCount,
                             sheetCount = sheetCount,
                             testCount = testCount,
+                            feeStats = feeStats,
                             onClick = { onOpenStandard(standard.id) },
                             onRename = { editingStandard = standard },
                             onDelete = { deletingStandard = standard },
@@ -326,6 +346,7 @@ private fun StandardCard(
     subjectCount: Int,
     sheetCount: Int,
     testCount: Int,
+    feeStats: FeeStats,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -398,7 +419,10 @@ private fun StandardCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
                     InfoPill(
                         icon = Icons.Rounded.Groups,
                         text = "$studentCount Student${if (studentCount == 1) "" else "s"}",
@@ -408,12 +432,156 @@ private fun StandardCard(
                         text = "$subjectCount Subject${if (subjectCount == 1) "" else "s"}",
                     )
                 }
+                Spacer(modifier = Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
                     contentDescription = "Open ${standard.name}",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp),
                 )
+            }
+
+            if (feeStats.totalExpected > 0.0) {
+                Spacer(modifier = Modifier.height(8.dp))
+                val isPaidAll = feeStats.totalPending <= 0.0
+                val feeBg = if (isPaidAll) MaterialTheme.extColors.greenBg else MaterialTheme.extColors.redBg
+                val feeFg = if (isPaidAll) MaterialTheme.extColors.greenText else MaterialTheme.extColors.redText
+                val feeLabel = if (isPaidAll) {
+                    "Fees paid • ${formatFeeAmount(feeStats.totalCollected)}"
+                } else {
+                    "Fees due ${formatFeeAmount(feeStats.totalPending)} • ${feeStats.unpaidOrPartialCount} student${if (feeStats.unpaidOrPartialCount == 1) "" else "s"}"
+                }
+                Surface(shape = RoundedCornerShape(50), color = feeBg) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AccountBalanceWallet,
+                            contentDescription = null,
+                            tint = feeFg,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = feeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = feeFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeesOverviewBannerCard(
+    stats: FeeStats,
+    standardCount: Int,
+    onClick: () -> Unit,
+) {
+    val hasFees = stats.totalExpected > 0.0
+    val fraction = if (!hasFees) 0f else (stats.totalCollected / stats.totalExpected).toFloat().coerceIn(0f, 1f)
+    val percent = (fraction * 100f).toInt()
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .testTag("fees_by_class_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Fees by Class",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (hasFees) {
+                            "Paid ${formatFeeAmount(stats.totalCollected)} • Due ${formatFeeAmount(stats.totalPending)}"
+                        } else {
+                            "View & update fees across $standardCount class${if (standardCount == 1) "" else "es"}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                    contentDescription = "Open fees by class",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            if (hasFees) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50)),
+                        color = if (stats.totalPending <= 0.0) {
+                            MaterialTheme.extColors.greenText
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        strokeCap = StrokeCap.Round,
+                    )
+                    Text(
+                        text = "$percent%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (stats.totalPending <= 0.0) {
+                            MaterialTheme.extColors.greenText
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
             }
         }
     }

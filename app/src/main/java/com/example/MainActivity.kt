@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ClassRepository
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
+import com.example.ui.fees.StandardFeesScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.profile.ProfileScreen
 import com.example.ui.standard.StandardDetailScreen
@@ -82,6 +83,8 @@ private fun ClassManagementApp(
     val snapshot by vm.dataState.collectAsStateWithLifecycle()
     val selectedStandardId by vm.selectedStandardId.collectAsStateWithLifecycle()
     var showProfile by remember { mutableStateOf(false) }
+    var showFeesOverview by remember { mutableStateOf(false) }
+    var standardInitialTab by remember { mutableStateOf(0) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -124,7 +127,10 @@ private fun ClassManagementApp(
                         students = snapshot.students.filter { it.standardId == stdId },
                         attendanceSheets = snapshot.attendanceSheets.filter { it.standardId == stdId },
                         tests = snapshot.tests.filter { it.standardId == stdId },
-                        onBack = { vm.openStandard(null) },
+                        onBack = {
+                            vm.openStandard(null)
+                            standardInitialTab = 0
+                        },
                         onAddStudent = { name, subs, phone, total, paid, due, onErr ->
                             vm.addStudent(stdId, name, subs, phone, total, paid, due, onErr)
                         },
@@ -147,6 +153,19 @@ private fun ClassManagementApp(
                         onSaveTest = { test -> vm.saveTestRecord(test) },
                         onDeleteTest = { id -> vm.deleteTestRecord(id) },
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                        initialTab = standardInitialTab,
+                    )
+                }
+
+                showFeesOverview -> {
+                    StandardFeesScreen(
+                        snapshot = snapshot,
+                        onBack = { showFeesOverview = false },
+                        onOpenStandardFees = { stdId ->
+                            standardInitialTab = 3
+                            vm.openStandard(stdId)
+                        },
+                        onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                     )
                 }
 
@@ -160,7 +179,11 @@ private fun ClassManagementApp(
                             vm.setThemeMode(next)
                         },
                         onOpenProfile = { showProfile = true },
-                        onOpenStandard = { vm.openStandard(it) },
+                        onOpenFeesOverview = { showFeesOverview = true },
+                        onOpenStandard = {
+                            standardInitialTab = 0
+                            vm.openStandard(it)
+                        },
                         onAddStandard = { vm.addStandard(it) },
                         onRenameStandard = { id, name -> vm.renameStandard(id, name) },
                         onDeleteStandard = { vm.deleteStandard(it) },

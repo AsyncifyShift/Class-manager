@@ -82,10 +82,11 @@ fun StandardDetailScreen(
     onSaveTest: (TestRecordItem) -> Unit,
     onDeleteTest: (String) -> Unit,
     onMessage: (String) -> Unit,
+    initialTab: Int = 0,
 ) {
     BackHandler(onBack = onBack)
 
-    var selectedTab by rememberSaveable(standard.id) { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable(standard.id, initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
 
     Column(
         modifier = Modifier
