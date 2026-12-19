@@ -76,7 +76,7 @@ class ClassViewModel(
 
     init {
         viewModelScope.launch {
-            val boot = repository.ensureLocalProfileAndStarterData(currentUserId)
+            val boot = repository.ensureLocalProfile(currentUserId)
             if (boot.isFailure) {
                 Log.w(TAG, "Local bootstrap failed", boot.exceptionOrNull())
                 emitMessage("Could not prepare local storage.")
@@ -405,7 +405,7 @@ class ClassViewModel(
 
     // ---- Backup & Restore ----
 
-    fun buildBackupJson(): String {
+    fun buildBackupJson(standardId: String? = null): String {
         val s = dataState.value
         return repository.buildBackupJson(
             profile = s.profile,
@@ -414,6 +414,7 @@ class ClassViewModel(
             students = s.students,
             sheets = s.attendanceSheets,
             tests = s.tests,
+            standardId = standardId,
         )
     }
 

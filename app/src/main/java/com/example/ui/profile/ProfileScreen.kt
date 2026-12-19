@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +34,8 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -40,8 +44,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ThemeMode
 import com.example.data.todayIsoDate
+import com.example.export.ClassDataSharer
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.state.ClassDataSnapshot
 import com.example.ui.theme.extColors
@@ -69,7 +76,7 @@ fun ProfileScreen(
     onBack: () -> Unit,
     onSaveProfile: (String, String, ThemeMode) -> Unit,
     onSetTheme: (ThemeMode) -> Unit,
-    onBuildBackupJson: () -> String,
+    onBuildBackupJson: (String?) -> String,
     onImportBackupJson: (String) -> Unit,
     onEraseAllData: () -> Unit,
     onMessage: (String) -> Unit,
@@ -84,6 +91,7 @@ fun ProfileScreen(
     var displayName by remember(initialName) { mutableStateOf(initialName) }
     var schoolName by remember(initialSchool) { mutableStateOf(initialSchool) }
     var showEraseConfirm by remember { mutableStateOf(false) }
+    var showShareDialog by remember { mutableStateOf(false) }
 
     // Backup JSON Export launcher (SAF)
     val exportLauncher = rememberLauncherForActivityResult(
@@ -91,7 +99,7 @@ fun ProfileScreen(
     ) { uri ->
         if (uri != null) {
             runCatching {
-                val json = onBuildBackupJson()
+                val json = onBuildBackupJson(null)
                 context.contentResolver.openOutputStream(uri)?.use { stream ->
                     stream.write(json.toByteArray(Charsets.UTF_8))
                 } ?: error("Cannot write file")
@@ -149,7 +157,7 @@ fun ProfileScreen(
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "Profile & Backup",
+                    text = "Settings & Profile",
                     style = MaterialTheme.typography.headlineSmall,
                     color = Color.White,
                 )
@@ -281,7 +289,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Local Backup & Restore Card
+            // Share & Backup Class Data Card
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -296,7 +304,7 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Local Backup & Restore",
+                            text = "Share & Backup Class Data",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -319,6 +327,25 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            if (snapshot.standards.isEmpty()) {
+                                onMessage("Add a class first before sharing.")
+                            } else {
+                                showShareDialog = true
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("share_class_data_button"),
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Share Class Data to Phone")
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -351,7 +378,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Local Storage Info Note
+            // Local Storage & Transfer Info Note
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
@@ -369,7 +396,7 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "No sign-in or internet is required. All classes, students, attendance sheets, and marks are saved directly on this phone. Use Export JSON regularly if you want a backup before switching phones or uninstalling the app.",
+                        text = "To copy a class to another phone: tap Share Class Data to Phone and send the file via Quick Share, WhatsApp, or Bluetooth. On the other phone, save the file and open Settings → Import JSON.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -395,10 +422,28 @@ fun ProfileScreen(
         }
     }
 
+    if (showShareDialog) {
+        ShareClassPickerDialog(
+            snapshot = snapshot,
+            onShare = { selectedStandardId, label ->
+                showShareDialog = false
+                val json = onBuildBackupJson(selectedStandardId)
+                ClassDataSharer.shareJsonData(
+                    context = context,
+                    jsonContent = json,
+                    label = label,
+                ).onFailure { err ->
+                    onMessage("Could not share data: ${err.localizedMessage}")
+                }
+            },
+            onDismiss = { showShareDialog = false },
+        )
+    }
+
     if (showEraseConfirm) {
         ConfirmDeleteDialog(
             title = "Erase all data on this phone?",
-            message = "This permanently deletes all standards, students, attendance sheets, and marks stored on this device. Export a JSON backup first if you want to keep a copy.",
+            message = "This permanently deletes all standards, students, attendance sheets, and marks stored on this device. Export or share a backup first if you want to keep a copy.",
             confirmLabel = "Erase Everything",
             onConfirm = {
                 showEraseConfirm = false
@@ -407,5 +452,116 @@ fun ProfileScreen(
             },
             onDismiss = { showEraseConfirm = false },
         )
+    }
+}
+
+@Composable
+private fun ShareClassPickerDialog(
+    snapshot: ClassDataSnapshot,
+    onShare: (standardId: String?, label: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    // null means "All Classes"
+    var selectedId by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Share Class Data", style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "Choose which class to send to another phone:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+
+                ShareOptionRow(
+                    title = "All Classes",
+                    subtitle = "${snapshot.standards.size} standard${if (snapshot.standards.size == 1) "" else "s"} • ${snapshot.students.size} students",
+                    selected = selectedId == null,
+                    onClick = { selectedId = null },
+                )
+
+                snapshot.standards.forEach { std ->
+                    val studentCount = snapshot.students.count { it.standardId == std.id }
+                    val subjectCount = snapshot.subjects.count { it.standardId == std.id }
+                    ShareOptionRow(
+                        title = std.name,
+                        subtitle = "$studentCount student${if (studentCount == 1) "" else "s"} • $subjectCount subject${if (subjectCount == 1) "" else "s"}",
+                        selected = selectedId == std.id,
+                        onClick = { selectedId = std.id },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val label = if (selectedId == null) {
+                        "All_Classes"
+                    } else {
+                        snapshot.standards.firstOrNull { it.id == selectedId }?.name ?: "Class"
+                    }
+                    onShare(selectedId, label)
+                },
+                modifier = Modifier.testTag("confirm_share_class_button"),
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Share")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun ShareOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else Color.Transparent
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

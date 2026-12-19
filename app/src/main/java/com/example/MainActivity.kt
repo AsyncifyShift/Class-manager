@@ -108,7 +108,7 @@ private fun ClassManagementApp(
                         onBack = { showProfile = false },
                         onSaveProfile = { name, school, mode -> vm.updateProfile(name, school, mode) },
                         onSetTheme = { vm.setThemeMode(it) },
-                        onBuildBackupJson = { vm.buildBackupJson() },
+                        onBuildBackupJson = { standardId -> vm.buildBackupJson(standardId) },
                         onImportBackupJson = { vm.importBackupJson(it) },
                         onEraseAllData = { vm.eraseAllLocalData() },
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },

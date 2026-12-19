@@ -106,9 +106,9 @@ class ClassRepository(
             }
         }
 
-    // ---- One-Time Local Profile Bootstrap & Science 12th Starter Seeding ----
+    // ---- One-Time Local Profile Bootstrap (no pre-loaded sample data) ----
 
-    suspend fun ensureLocalProfileAndStarterData(
+    suspend fun ensureLocalProfile(
         userId: String = LOCAL_USER_ID,
     ): Result<Unit> = runLocalWrite {
         val existingProfile = dao.getProfile(userId)
@@ -123,71 +123,7 @@ class ClassRepository(
                     starterSeeded = true,
                 )
             )
-            if (dao.getStandardsCount(userId) == 0) {
-                seedStarterScience12thInternal(userId)
-            }
-        } else if (!existingProfile.starterSeeded) {
-            if (dao.getStandardsCount(userId) == 0) {
-                seedStarterScience12thInternal(userId)
-            }
-            dao.upsertProfile(existingProfile.copy(starterSeeded = true))
         }
-    }
-
-    private suspend fun seedStarterScience12thInternal(uid: String) {
-        val subjects = StarterData.buildStarterSubjects(uid)
-        val students = StarterData.buildStarterStudents()
-        val attendance = StarterData.buildStarterAttendance(students)
-        val test = StarterData.buildStarterTest(students, subjects)
-        val now = System.currentTimeMillis()
-
-        dao.upsertStandards(
-            listOf(CachedStandardEntity(StarterData.STANDARD_ID, uid, StarterData.STANDARD_NAME, now, now))
-        )
-        dao.upsertSubjects(
-            subjects.map { CachedSubjectEntity(it.id, uid, it.standardId, it.name, it.maxMarks, it.sortOrder) }
-        )
-        dao.upsertStudents(
-            students.map {
-                CachedStudentEntity(
-                    id = it.id,
-                    userId = uid,
-                    standardId = it.standardId,
-                    name = it.name,
-                    subjectIdsJson = CacheJson.encodeStringList(it.subjectIds),
-                    rollOrder = it.rollOrder,
-                )
-            }
-        )
-        dao.upsertAttendance(
-            listOf(
-                CachedAttendanceEntity(
-                    id = attendance.id,
-                    userId = uid,
-                    standardId = attendance.standardId,
-                    title = attendance.title,
-                    subjectName = attendance.subjectName,
-                    date = attendance.date,
-                    recordsJson = CacheJson.encodeStringMap(attendance.records),
-                    updatedAtMillis = now,
-                )
-            )
-        )
-        dao.upsertTests(
-            listOf(
-                CachedTestEntity(
-                    id = test.id,
-                    userId = uid,
-                    standardId = test.standardId,
-                    className = test.className,
-                    testName = test.testName,
-                    date = test.date,
-                    subjectMaxMarksJson = CacheJson.encodeIntMap(test.subjectMaxMarks),
-                    marksJson = CacheJson.encodeStringMap(test.marks),
-                    updatedAtMillis = now,
-                )
-            )
-        )
     }
 
     // ---- Profile Mutations ----
@@ -653,7 +589,7 @@ class ClassRepository(
         dao.deleteTest(userId, testId)
     }
 
-    // ---- Backup & Restore (JSON) ----
+    // ---- Backup, Share & Restore (JSON) ----
 
     fun buildBackupJson(
         profile: TeacherProfileItem?,
@@ -662,17 +598,47 @@ class ClassRepository(
         students: List<StudentItem>,
         sheets: List<AttendanceSheetItem>,
         tests: List<TestRecordItem>,
+        standardId: String? = null,
     ): String {
+        val scopedStandards = if (standardId != null) {
+            standards.filter { it.id == standardId }
+        } else {
+            standards
+        }
+        val scopedSubjects = if (standardId != null) {
+            subjects.filter { it.standardId == standardId }
+        } else {
+            subjects
+        }
+        val scopedStudents = if (standardId != null) {
+            students.filter { it.standardId == standardId }
+        } else {
+            students
+        }
+        val scopedSheets = if (standardId != null) {
+            sheets.filter { it.standardId == standardId }
+        } else {
+            sheets
+        }
+        val scopedTests = if (standardId != null) {
+            tests.filter { it.standardId == standardId }
+        } else {
+            tests
+        }
+
         val root = JSONObject()
         root.put("version", 1)
+        root.put("scope", if (standardId != null) "standard" else "all")
         root.put("exportedAt", todayIsoDate())
-        root.put("profile", JSONObject().apply {
-            put("displayName", profile?.displayName ?: "")
-            put("schoolName", profile?.schoolName ?: "")
-            put("themeMode", profile?.themeMode?.name ?: ThemeMode.SYSTEM.name)
-        })
+        if (standardId == null && profile != null) {
+            root.put("profile", JSONObject().apply {
+                put("displayName", profile.displayName)
+                put("schoolName", profile.schoolName)
+                put("themeMode", profile.themeMode.name)
+            })
+        }
         root.put("standards", JSONArray().apply {
-            standards.forEach { s ->
+            scopedStandards.forEach { s ->
                 put(JSONObject().apply {
                     put("id", s.id)
                     put("name", s.name)
@@ -680,7 +646,7 @@ class ClassRepository(
             }
         })
         root.put("subjects", JSONArray().apply {
-            subjects.forEach { s ->
+            scopedSubjects.forEach { s ->
                 put(JSONObject().apply {
                     put("id", s.id)
                     put("standardId", s.standardId)
@@ -691,7 +657,7 @@ class ClassRepository(
             }
         })
         root.put("students", JSONArray().apply {
-            students.forEach { s ->
+            scopedStudents.forEach { s ->
                 put(JSONObject().apply {
                     put("id", s.id)
                     put("standardId", s.standardId)
@@ -702,7 +668,7 @@ class ClassRepository(
             }
         })
         root.put("attendance", JSONArray().apply {
-            sheets.forEach { sh ->
+            scopedSheets.forEach { sh ->
                 put(JSONObject().apply {
                     put("id", sh.id)
                     put("standardId", sh.standardId)
@@ -714,7 +680,7 @@ class ClassRepository(
             }
         })
         root.put("tests", JSONArray().apply {
-            tests.forEach { t ->
+            scopedTests.forEach { t ->
                 put(JSONObject().apply {
                     put("id", t.id)
                     put("standardId", t.standardId)
@@ -736,13 +702,15 @@ class ClassRepository(
         return try {
             val root = JSONObject(jsonText)
             val now = System.currentTimeMillis()
+            val scope = root.optString("scope", "all")
             val stdArr = root.optJSONArray("standards") ?: JSONArray()
             val subArr = root.optJSONArray("subjects") ?: JSONArray()
             val stuArr = root.optJSONArray("students") ?: JSONArray()
             val attArr = root.optJSONArray("attendance") ?: JSONArray()
             val tstArr = root.optJSONArray("tests") ?: JSONArray()
 
-            val profileObj = root.optJSONObject("profile")
+            // Only restore teacher profile for full backups; single-class shares preserve receiver's profile
+            val profileObj = if (scope != "standard") root.optJSONObject("profile") else null
             if (profileObj != null) {
                 val existing = dao.getProfile(userId)
                 val name = profileObj.optString("displayName").trim().take(80)
@@ -861,13 +829,22 @@ class ClassRepository(
                 }
             }
 
+            if (standards.isEmpty() && subjects.isEmpty() && students.isEmpty() && sheets.isEmpty() && tests.isEmpty()) {
+                return Result.failure(Exception("No class data found in this file."))
+            }
+
             if (standards.isNotEmpty()) dao.upsertStandards(standards)
             if (subjects.isNotEmpty()) dao.upsertSubjects(subjects)
             if (students.isNotEmpty()) dao.upsertStudents(students)
             if (sheets.isNotEmpty()) dao.upsertAttendance(sheets)
             if (tests.isNotEmpty()) dao.upsertTests(tests)
 
-            Result.success("Imported ${standards.size} standard${if (standards.size == 1) "" else "s"} & ${students.size} student${if (students.size == 1) "" else "s"}")
+            val summary = if (standards.size == 1) {
+                "Imported \"${standards.first().name}\" (${students.size} student${if (students.size == 1) "" else "s"})"
+            } else {
+                "Imported ${standards.size} standard${if (standards.size == 1) "" else "s"} & ${students.size} student${if (students.size == 1) "" else "s"}"
+            }
+            Result.success(summary)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
