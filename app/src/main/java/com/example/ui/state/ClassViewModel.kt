@@ -248,7 +248,16 @@ class ClassViewModel(
 
     // ---- Students ----
 
-    fun addStudent(standardId: String, name: String, subjectIds: List<String>, onError: (String?) -> Unit = {}) {
+    fun addStudent(
+        standardId: String,
+        name: String,
+        subjectIds: List<String>,
+        parentPhone: String = "",
+        totalFees: Double = 0.0,
+        paidFees: Double = 0.0,
+        feeDueDate: String = "",
+        onError: (String?) -> Unit = {},
+    ) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) {
             onError("Student name cannot be empty.")
@@ -262,7 +271,17 @@ class ClassViewModel(
         onError(null)
         val nextRoll = (existing.maxOfOrNull { it.rollOrder } ?: 0) + 1
         viewModelScope.launch {
-            val res = repository.addStudent(standardId, trimmed, subjectIds, nextRoll, currentUserId)
+            val res = repository.addStudent(
+                standardId = standardId,
+                name = trimmed,
+                subjectIds = subjectIds,
+                rollOrder = nextRoll,
+                parentPhone = parentPhone,
+                totalFees = totalFees,
+                paidFees = paidFees,
+                feeDueDate = feeDueDate,
+                userId = currentUserId,
+            )
             if (res.isSuccess) emitMessage("Added $trimmed")
             else emitMessage("Could not add student: ${res.exceptionOrNull()?.localizedMessage}")
         }
@@ -296,7 +315,16 @@ class ClassViewModel(
         }
     }
 
-    fun updateStudent(student: StudentItem, newName: String, subjectIds: List<String>, onError: (String?) -> Unit = {}) {
+    fun updateStudent(
+        student: StudentItem,
+        newName: String,
+        subjectIds: List<String>,
+        parentPhone: String,
+        totalFees: Double,
+        paidFees: Double,
+        feeDueDate: String,
+        onError: (String?) -> Unit = {},
+    ) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) {
             onError("Student name cannot be empty.")
@@ -313,8 +341,50 @@ class ClassViewModel(
         }
         onError(null)
         viewModelScope.launch {
-            val res = repository.updateStudent(student.id, trimmed, subjectIds, currentUserId)
+            val res = repository.updateStudent(
+                studentId = student.id,
+                newName = trimmed,
+                subjectIds = subjectIds,
+                parentPhone = parentPhone,
+                totalFees = totalFees,
+                paidFees = paidFees,
+                feeDueDate = feeDueDate,
+                userId = currentUserId,
+            )
             emitMessage(if (res.isSuccess) "Updated $trimmed" else "Update failed")
+        }
+    }
+
+    fun updateStudentFees(
+        student: StudentItem,
+        parentPhone: String,
+        totalFees: Double,
+        paidFees: Double,
+        feeDueDate: String,
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateStudentFees(
+                studentId = student.id,
+                parentPhone = parentPhone,
+                totalFees = totalFees,
+                paidFees = paidFees,
+                feeDueDate = feeDueDate,
+                userId = currentUserId,
+            )
+            if (res.isFailure) {
+                emitMessage("Could not save fee details.")
+            }
+        }
+    }
+
+    fun bulkSetStandardFees(standardId: String, totalFees: Double, feeDueDate: String) {
+        val students = dataState.value.students.filter { it.standardId == standardId }
+        viewModelScope.launch {
+            val res = repository.bulkSetStandardFees(students, totalFees, feeDueDate, currentUserId)
+            emitMessage(
+                if (res.isSuccess) "Updated fees for ${students.size} students"
+                else "Could not update fees"
+            )
         }
     }
 

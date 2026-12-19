@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -480,26 +481,28 @@ fun MarksTab(
                                 .onFailure { previewPoster = bmp to fileName }
                         },
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .weight(0.9f)
+                            .heightIn(min = 48.dp)
                             .testTag("marks_save_png_button"),
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save PNG")
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Save PNG", maxLines = 1, softWrap = false)
                     }
                     Button(
                         onClick = { showShareScopeDialog = true },
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .weight(1.1f)
+                            .heightIn(min = 48.dp)
                             .testTag("marks_share_button"),
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share Poster")
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Share Poster", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

@@ -23,14 +23,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -56,10 +59,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.FeeStatus
 import com.example.data.StudentItem
 import com.example.data.SubjectItem
+import com.example.data.formatFeeAmount
+import com.example.data.sanitizePhoneInput
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.theme.extColors
@@ -69,9 +76,9 @@ import com.example.ui.theme.extColors
 fun StudentsTab(
     subjects: List<SubjectItem>,
     students: List<StudentItem>,
-    onAddStudent: (String, List<String>, (String?) -> Unit) -> Unit,
+    onAddStudent: (String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
     onBulkAddStudents: (String, List<String>) -> Unit,
-    onUpdateStudent: (StudentItem, String, List<String>, (String?) -> Unit) -> Unit,
+    onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
     onDeleteStudent: (StudentItem) -> Unit,
     onAddSubject: (String, Int, List<String>) -> Unit,
     onUpdateSubject: (SubjectItem, String, Int, Set<String>) -> Unit,
@@ -89,8 +96,11 @@ fun StudentsTab(
 
     val filteredStudents by remember(students, searchQuery, filterSubjectId) {
         derivedStateOf {
+            val q = searchQuery.trim()
             students.filter { stu ->
-                val matchesName = searchQuery.isBlank() || stu.name.contains(searchQuery.trim(), ignoreCase = true)
+                val matchesName = q.isEmpty() ||
+                    stu.name.contains(q, ignoreCase = true) ||
+                    stu.parentPhone.contains(q, ignoreCase = true)
                 val matchesSub = filterSubjectId == null || filterSubjectId in stu.subjectIds
                 matchesName && matchesSub
             }
@@ -109,7 +119,7 @@ fun StudentsTab(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search students…") },
+                    placeholder = { Text("Search name or mobile number…") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -232,14 +242,71 @@ fun StudentsTab(
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = student.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = student.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (student.parentPhone.isNotBlank() || student.feeStatus != FeeStatus.NOT_SET) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (student.parentPhone.isNotBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Phone,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                                Text(
+                                                    text = student.parentPhone,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                        if (student.feeStatus != FeeStatus.NOT_SET) {
+                                            val feeColor = when (student.feeStatus) {
+                                                FeeStatus.PAID -> MaterialTheme.extColors.greenText
+                                                FeeStatus.PARTIAL -> MaterialTheme.extColors.yellowText
+                                                FeeStatus.UNPAID -> MaterialTheme.extColors.redText
+                                                FeeStatus.NOT_SET -> MaterialTheme.extColors.grayText
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AccountBalanceWallet,
+                                                    contentDescription = null,
+                                                    tint = feeColor,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                                Text(
+                                                    text = if (student.pendingFees > 0.0) {
+                                                        "Due ${formatFeeAmount(student.pendingFees)}"
+                                                    } else {
+                                                        "Paid"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = feeColor,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             IconButton(onClick = { editingStudent = student }) {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
@@ -289,10 +356,14 @@ fun StudentsTab(
         StudentEditorDialog(
             title = "Add Student",
             initialName = "",
+            initialPhone = "",
+            initialTotalFees = 0.0,
+            initialPaidFees = 0.0,
+            initialDueDate = "",
             subjects = subjects,
             initialSubjectIds = subjects.map { it.id }.toSet(),
-            onSave = { name, subs, setErr ->
-                onAddStudent(name, subs.toList()) { err ->
+            onSave = { name, subs, phone, total, paid, due, setErr ->
+                onAddStudent(name, subs.toList(), phone, total, paid, due) { err ->
                     if (err != null) setErr(err) else showAddDialog = false
                 }
             },
@@ -304,10 +375,14 @@ fun StudentsTab(
         StudentEditorDialog(
             title = "Edit Student",
             initialName = target.name,
+            initialPhone = target.parentPhone,
+            initialTotalFees = target.totalFees,
+            initialPaidFees = target.paidFees,
+            initialDueDate = target.feeDueDate,
             subjects = subjects,
             initialSubjectIds = target.subjectIds.toSet(),
-            onSave = { name, subs, setErr ->
-                onUpdateStudent(target, name, subs.toList()) { err ->
+            onSave = { name, subs, phone, total, paid, due, setErr ->
+                onUpdateStudent(target, name, subs.toList(), phone, total, paid, due) { err ->
                     if (err != null) setErr(err) else editingStudent = null
                 }
             },
@@ -356,12 +431,24 @@ fun StudentsTab(
 private fun StudentEditorDialog(
     title: String,
     initialName: String,
+    initialPhone: String,
+    initialTotalFees: Double,
+    initialPaidFees: Double,
+    initialDueDate: String,
     subjects: List<SubjectItem>,
     initialSubjectIds: Set<String>,
-    onSave: (String, Set<String>, (String?) -> Unit) -> Unit,
+    onSave: (String, Set<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
+    var phone by remember(initialPhone) { mutableStateOf(initialPhone) }
+    var totalText by remember(initialTotalFees) {
+        mutableStateOf(if (initialTotalFees > 0.0) formatFeeNum(initialTotalFees) else "")
+    }
+    var paidText by remember(initialPaidFees) {
+        mutableStateOf(if (initialPaidFees > 0.0) formatFeeNum(initialPaidFees) else "")
+    }
+    var dueDate by remember(initialDueDate) { mutableStateOf(initialDueDate) }
     var error by remember { mutableStateOf<String?>(null) }
     val selected = remember(initialSubjectIds) {
         mutableStateListOf<String>().apply { addAll(initialSubjectIds) }
@@ -371,7 +458,10 @@ private fun StudentEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -386,8 +476,49 @@ private fun StudentEditorDialog(
                         .fillMaxWidth()
                         .testTag("student_name_input"),
                 )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = sanitizePhoneInput(it) },
+                    label = { Text("Parent mobile number (optional)") },
+                    placeholder = { Text("e.g. 9876543210") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("student_phone_input"),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = totalText,
+                        onValueChange = { totalText = filterStudentFeeDecimal(it) },
+                        label = { Text("Total fees") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("student_total_fees_input"),
+                    )
+                    OutlinedTextField(
+                        value = paidText,
+                        onValueChange = { paidText = filterStudentFeeDecimal(it) },
+                        label = { Text("Fees paid") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("student_paid_fees_input"),
+                    )
+                }
+                OutlinedTextField(
+                    value = dueDate,
+                    onValueChange = { dueDate = it.take(30) },
+                    label = { Text("Fee due date / note (optional)") },
+                    placeholder = { Text("e.g. 31 Dec 2026") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 if (subjects.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -425,7 +556,11 @@ private fun StudentEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(name, selected.toSet()) { error = it } },
+                onClick = {
+                    val total = totalText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val paid = paidText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    onSave(name, selected.toSet(), phone, total, paid, dueDate) { error = it }
+                },
                 modifier = Modifier.testTag("save_student_button"),
             ) {
                 Text("Save")
@@ -455,7 +590,7 @@ private fun BulkAddDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "Paste one student name per line. Blank lines and duplicate names are automatically skipped.",
+                    text = "Paste one student per line. Optionally add parent mobile after a comma (Name, 9876543210). Duplicates are skipped.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -463,7 +598,7 @@ private fun BulkAddDialog(
                 OutlinedTextField(
                     value = rawText,
                     onValueChange = { rawText = it },
-                    placeholder = { Text("Aarav Patel\nAnanya Sharma\nRohan Mehta") },
+                    placeholder = { Text("Aarav Patel, 9876543210\nAnanya Sharma\nRohan Mehta, 9123456780") },
                     minLines = 5,
                     maxLines = 9,
                     modifier = Modifier
@@ -507,3 +642,17 @@ private fun BulkAddDialog(
         },
     )
 }
+
+private fun filterStudentFeeDecimal(raw: String): String {
+    var dotSeen = false
+    return raw.filter { ch ->
+        when {
+            ch.isDigit() -> true
+            ch == '.' && !dotSeen -> { dotSeen = true; true }
+            else -> false
+        }
+    }.take(10)
+}
+
+private fun formatFeeNum(value: Double): String =
+    if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()

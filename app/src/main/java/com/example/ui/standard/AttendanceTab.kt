@@ -23,7 +23,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -67,10 +69,13 @@ import com.example.data.SubjectItem
 import com.example.data.computeAttendanceStats
 import com.example.data.sanitizeFileSegment
 import com.example.data.todayIsoDate
+import com.example.export.ParentMessageItem
+import com.example.export.ParentMessenger
 import com.example.export.PosterRenderer
 import com.example.export.PosterSharer
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.MessageQueueDialog
 import com.example.ui.components.PosterPreviewDialog
 import com.example.ui.components.StatTile
 import com.example.ui.theme.extColors
@@ -106,6 +111,7 @@ fun AttendanceTab(
     var showNewSheetDialog by remember { mutableStateOf(false) }
     var deletingSheet by remember { mutableStateOf<AttendanceSheetItem?>(null) }
     var previewPoster by remember { mutableStateOf<Pair<Bitmap, String>?>(null) }
+    var absentMessageQueue by remember { mutableStateOf<List<ParentMessageItem>?>(null) }
 
     // Filter students if sheet's subjectName matches a subject in this standard
     val visibleStudents by remember(students, subjects, activeSheet?.subjectName) {
@@ -279,44 +285,87 @@ fun AttendanceTab(
 
                 // Mark All Present / Clear All
                 item(key = "bulk_actions") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = {
-                                val updated = activeSheet.records.toMutableMap()
-                                visibleStudents.forEach { updated[it.id] = "P" }
-                                onSaveSheet(activeSheet.copy(records = updated))
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.extColors.greenBg,
-                                contentColor = MaterialTheme.extColors.greenText,
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("mark_all_present_button"),
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Mark All Present", maxLines = 1)
+                            Button(
+                                onClick = {
+                                    val updated = activeSheet.records.toMutableMap()
+                                    visibleStudents.forEach { updated[it.id] = "P" }
+                                    onSaveSheet(activeSheet.copy(records = updated))
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.extColors.greenBg,
+                                    contentColor = MaterialTheme.extColors.greenText,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mark_all_present_button"),
+                            ) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Mark All Present", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val updated = activeSheet.records.toMutableMap()
+                                    visibleStudents.forEach { updated.remove(it.id) }
+                                    onSaveSheet(activeSheet.copy(records = updated))
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("clear_all_attendance_button"),
+                            ) {
+                                Icon(Icons.Rounded.ClearAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Clear", maxLines = 1, softWrap = false)
+                            }
                         }
-                        OutlinedButton(
-                            onClick = {
-                                val updated = activeSheet.records.toMutableMap()
-                                visibleStudents.forEach { updated.remove(it.id) }
-                                onSaveSheet(activeSheet.copy(records = updated))
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("clear_all_attendance_button"),
-                        ) {
-                            Icon(Icons.Rounded.ClearAll, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Clear")
+
+                        // Automated Absent Parent Alert Queue
+                        val absentStudents = visibleStudents.filter { activeSheet.records[it.id] == "A" }
+                        if (absentStudents.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    absentMessageQueue = absentStudents.map { stu ->
+                                        ParentMessageItem(
+                                            studentId = stu.id,
+                                            studentName = stu.name,
+                                            parentPhone = stu.parentPhone,
+                                            message = ParentMessenger.buildAbsentMessage(
+                                                studentName = stu.name,
+                                                standardName = standardName,
+                                                sheet = activeSheet,
+                                                schoolName = schoolName,
+                                            ),
+                                            badgeText = "Absent",
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.extColors.redBg,
+                                    contentColor = MaterialTheme.extColors.redText,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("notify_absent_button"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Notify Absent Parents (${absentStudents.size})",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }
@@ -360,7 +409,34 @@ fun AttendanceTab(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                if (status == "A") {
+                                    IconButton(
+                                        onClick = {
+                                            absentMessageQueue = listOf(
+                                                ParentMessageItem(
+                                                    studentId = student.id,
+                                                    studentName = student.name,
+                                                    parentPhone = student.parentPhone,
+                                                    message = ParentMessenger.buildAbsentMessage(
+                                                        studentName = student.name,
+                                                        standardName = standardName,
+                                                        sheet = activeSheet,
+                                                        schoolName = schoolName,
+                                                    ),
+                                                    badgeText = "Absent",
+                                                )
+                                            )
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Notify ${student.name}'s parent",
+                                            tint = MaterialTheme.extColors.redText,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
                                 StatusToggleButton(
                                     label = "P",
                                     selected = status == "P",
@@ -418,14 +494,20 @@ fun AttendanceTab(
                                 .onFailure { previewPoster = bmp to fileName }
                         },
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .weight(0.85f)
+                            .heightIn(min = 48.dp)
                             .testTag("attendance_save_png_button"),
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save PNG")
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Save PNG",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                     Button(
                         onClick = {
@@ -439,15 +521,21 @@ fun AttendanceTab(
                             previewPoster = bmp to fileName
                         },
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .weight(1.15f)
+                            .heightIn(min = 48.dp)
                             .testTag("attendance_share_button"),
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Preview & Share", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Preview & Share",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -545,6 +633,16 @@ fun AttendanceTab(
             fileNameNoExt = fileName,
             onMessage = onMessage,
             onDismiss = { previewPoster = null },
+        )
+    }
+
+    absentMessageQueue?.let { list ->
+        MessageQueueDialog(
+            title = "Absent Alerts",
+            subtitle = "${list.size} absent student${if (list.size == 1) "" else "s"}",
+            items = list,
+            onMessage = onMessage,
+            onDismiss = { absentMessageQueue = null },
         )
     }
 }

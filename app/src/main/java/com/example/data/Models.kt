@@ -48,13 +48,79 @@ data class SubjectItem(
     val sortOrder: Int,
 )
 
+enum class FeeStatus(val label: String) {
+    NOT_SET("Not set"),
+    PAID("Paid"),
+    PARTIAL("Partial"),
+    UNPAID("Unpaid"),
+}
+
 data class StudentItem(
     val id: String,
     val standardId: String,
     val name: String,
     val subjectIds: List<String>,
     val rollOrder: Int,
+    val parentPhone: String = "",
+    val totalFees: Double = 0.0,
+    val paidFees: Double = 0.0,
+    val feeDueDate: String = "",
+) {
+    val pendingFees: Double
+        get() = (totalFees - paidFees).coerceAtLeast(0.0)
+
+    val feeStatus: FeeStatus
+        get() = when {
+            totalFees <= 0.0 -> FeeStatus.NOT_SET
+            pendingFees <= 0.0 -> FeeStatus.PAID
+            paidFees > 0.0 -> FeeStatus.PARTIAL
+            else -> FeeStatus.UNPAID
+        }
+}
+
+data class FeeStats(
+    val totalExpected: Double,
+    val totalCollected: Double,
+    val totalPending: Double,
+    val unpaidOrPartialCount: Int,
+    val paidCount: Int,
 )
+
+fun computeFeeStats(students: List<StudentItem>): FeeStats {
+    var expected = 0.0
+    var collected = 0.0
+    var pending = 0.0
+    var dueCount = 0
+    var paidCount = 0
+    for (s in students) {
+        if (s.totalFees > 0.0) {
+            expected += s.totalFees
+            collected += s.paidFees.coerceAtLeast(0.0).coerceAtMost(s.totalFees)
+            val rem = s.pendingFees
+            pending += rem
+            if (rem > 0.0) dueCount++ else paidCount++
+        }
+    }
+    return FeeStats(
+        totalExpected = expected,
+        totalCollected = collected,
+        totalPending = pending,
+        unpaidOrPartialCount = dueCount,
+        paidCount = paidCount,
+    )
+}
+
+fun formatFeeAmount(amount: Double): String {
+    val safe = if (amount < 0.0) 0.0 else amount
+    return if (safe % 1.0 == 0.0) {
+        "₹${safe.toLong()}"
+    } else {
+        "₹${String.format(Locale.US, "%.2f", safe)}"
+    }
+}
+
+fun sanitizePhoneInput(raw: String): String =
+    raw.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(20)
 
 data class AttendanceSheetItem(
     val id: String,

@@ -71,6 +71,10 @@ class ClassRepository(
                     name = it.name,
                     subjectIds = CacheJson.decodeStringList(it.subjectIdsJson),
                     rollOrder = it.rollOrder,
+                    parentPhone = it.parentPhone,
+                    totalFees = it.totalFees,
+                    paidFees = it.paidFees,
+                    feeDueDate = it.feeDueDate,
                 )
             }
         }
@@ -229,6 +233,10 @@ class ClassRepository(
                         name = student.name,
                         subjectIdsJson = CacheJson.encodeStringList(updatedSubs),
                         rollOrder = student.rollOrder,
+                        parentPhone = student.parentPhone,
+                        totalFees = student.totalFees,
+                        paidFees = student.paidFees,
+                        feeDueDate = student.feeDueDate,
                     )
                 }
             if (updatedStudents.isNotEmpty()) {
@@ -270,6 +278,10 @@ class ClassRepository(
                                 name = student.name,
                                 subjectIdsJson = CacheJson.encodeStringList(updatedSubs),
                                 rollOrder = student.rollOrder,
+                                parentPhone = student.parentPhone,
+                                totalFees = student.totalFees,
+                                paidFees = student.paidFees,
+                                feeDueDate = student.feeDueDate,
                             )
                         )
                     }
@@ -297,6 +309,10 @@ class ClassRepository(
                     name = student.name,
                     subjectIdsJson = CacheJson.encodeStringList(student.subjectIds.filterNot { it == subject.id }),
                     rollOrder = student.rollOrder,
+                    parentPhone = student.parentPhone,
+                    totalFees = student.totalFees,
+                    paidFees = student.paidFees,
+                    feeDueDate = student.feeDueDate,
                 )
             }
         if (updatedStudents.isNotEmpty()) {
@@ -311,12 +327,19 @@ class ClassRepository(
         name: String,
         subjectIds: List<String>,
         rollOrder: Int,
+        parentPhone: String = "",
+        totalFees: Double = 0.0,
+        paidFees: Double = 0.0,
+        feeDueDate: String = "",
         userId: String = LOCAL_USER_ID,
     ): Result<Unit> {
         val clean = name.trim().take(100)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Student name cannot be empty."))
         val id = newDocId("stu")
         val cleanSubs = subjectIds.distinct().take(50)
+        val cleanPhone = sanitizePhoneInput(parentPhone).trim()
+        val cleanTotal = totalFees.coerceAtLeast(0.0)
+        val cleanPaid = paidFees.coerceAtLeast(0.0)
         return runLocalWrite {
             dao.upsertStudents(
                 listOf(
@@ -327,6 +350,10 @@ class ClassRepository(
                         name = clean,
                         subjectIdsJson = CacheJson.encodeStringList(cleanSubs),
                         rollOrder = rollOrder,
+                        parentPhone = cleanPhone,
+                        totalFees = cleanTotal,
+                        paidFees = cleanPaid,
+                        feeDueDate = feeDueDate.trim().take(30),
                     )
                 )
             )
@@ -348,24 +375,43 @@ class ClassRepository(
         var roll = startingRollOrder
         val cleanSubs = defaultSubjectIds.distinct().take(50)
 
-        rawLines.lineSequence().forEach { line ->
-            val trimmed = line.trim().take(100)
-            if (trimmed.isEmpty()) {
+        rawLines.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty()) {
                 skippedEmpty++
             } else {
-                val key = trimmed.lowercase()
-                if (!seen.add(key)) {
-                    skippedDuplicates++
+                // Support optional "Name, 9876543210" or "Name<TAB>9876543210"
+                val sepIdx = maxOf(line.lastIndexOf(','), line.lastIndexOf('\t'))
+                val (parsedName, parsedPhone) = if (sepIdx > 0) {
+                    val maybePhone = line.substring(sepIdx + 1).trim()
+                    val digits = maybePhone.count { it.isDigit() }
+                    if (digits >= 6) {
+                        line.substring(0, sepIdx).trim() to sanitizePhoneInput(maybePhone).trim()
+                    } else {
+                        line to ""
+                    }
                 } else {
-                    toAdd.add(
-                        StudentItem(
-                            id = newDocId("stu"),
-                            standardId = standardId,
-                            name = trimmed,
-                            subjectIds = cleanSubs,
-                            rollOrder = roll++,
+                    line to ""
+                }
+                val trimmed = parsedName.take(100)
+                if (trimmed.isEmpty()) {
+                    skippedEmpty++
+                } else {
+                    val key = trimmed.lowercase()
+                    if (!seen.add(key)) {
+                        skippedDuplicates++
+                    } else {
+                        toAdd.add(
+                            StudentItem(
+                                id = newDocId("stu"),
+                                standardId = standardId,
+                                name = trimmed,
+                                subjectIds = cleanSubs,
+                                rollOrder = roll++,
+                                parentPhone = parsedPhone,
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -384,6 +430,10 @@ class ClassRepository(
                         name = it.name,
                         subjectIdsJson = CacheJson.encodeStringList(it.subjectIds),
                         rollOrder = it.rollOrder,
+                        parentPhone = it.parentPhone,
+                        totalFees = it.totalFees,
+                        paidFees = it.paidFees,
+                        feeDueDate = it.feeDueDate,
                     )
                 }
             )
@@ -395,6 +445,10 @@ class ClassRepository(
         studentId: String,
         newName: String,
         subjectIds: List<String>,
+        parentPhone: String,
+        totalFees: Double,
+        paidFees: Double,
+        feeDueDate: String,
         userId: String = LOCAL_USER_ID,
     ): Result<Unit> {
         val clean = newName.trim().take(100)
@@ -408,9 +462,62 @@ class ClassRepository(
                     existing.copy(
                         name = clean,
                         subjectIdsJson = CacheJson.encodeStringList(cleanSubs),
+                        parentPhone = sanitizePhoneInput(parentPhone).trim(),
+                        totalFees = totalFees.coerceAtLeast(0.0),
+                        paidFees = paidFees.coerceAtLeast(0.0),
+                        feeDueDate = feeDueDate.trim().take(30),
                     )
                 )
             )
+        }
+    }
+
+    suspend fun updateStudentFees(
+        studentId: String,
+        parentPhone: String,
+        totalFees: Double,
+        paidFees: Double,
+        feeDueDate: String,
+        userId: String = LOCAL_USER_ID,
+    ): Result<Unit> = runLocalWrite {
+        val existing = dao.getStudentById(userId, studentId)
+            ?: throw IllegalStateException("Student not found.")
+        dao.upsertStudents(
+            listOf(
+                existing.copy(
+                    parentPhone = sanitizePhoneInput(parentPhone).trim(),
+                    totalFees = totalFees.coerceAtLeast(0.0),
+                    paidFees = paidFees.coerceAtLeast(0.0),
+                    feeDueDate = feeDueDate.trim().take(30),
+                )
+            )
+        )
+    }
+
+    suspend fun bulkSetStandardFees(
+        students: List<StudentItem>,
+        totalFees: Double,
+        feeDueDate: String,
+        userId: String = LOCAL_USER_ID,
+    ): Result<Unit> = runLocalWrite {
+        val cleanTotal = totalFees.coerceAtLeast(0.0)
+        val cleanDue = feeDueDate.trim().take(30)
+        val updated = students.map { s ->
+            CachedStudentEntity(
+                id = s.id,
+                userId = userId,
+                standardId = s.standardId,
+                name = s.name,
+                subjectIdsJson = CacheJson.encodeStringList(s.subjectIds),
+                rollOrder = s.rollOrder,
+                parentPhone = s.parentPhone,
+                totalFees = cleanTotal,
+                paidFees = s.paidFees,
+                feeDueDate = cleanDue,
+            )
+        }
+        if (updated.isNotEmpty()) {
+            dao.upsertStudents(updated)
         }
     }
 
@@ -664,6 +771,10 @@ class ClassRepository(
                     put("name", s.name)
                     put("subjectIds", JSONArray(s.subjectIds))
                     put("rollOrder", s.rollOrder)
+                    put("parentPhone", s.parentPhone)
+                    put("totalFees", s.totalFees)
+                    put("paidFees", s.paidFees)
+                    put("feeDueDate", s.feeDueDate)
                 })
             }
         })
@@ -768,6 +879,10 @@ class ClassRepository(
                             name = name,
                             subjectIdsJson = CacheJson.encodeStringList(subs),
                             rollOrder = obj.optInt("rollOrder", i + 1).coerceIn(0, 100000),
+                            parentPhone = sanitizePhoneInput(obj.optString("parentPhone", "")).trim(),
+                            totalFees = obj.optDouble("totalFees", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
+                            paidFees = obj.optDouble("paidFees", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
+                            feeDueDate = obj.optString("feeDueDate", "").trim().take(30),
                         )
                     )
                 }

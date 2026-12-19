@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Groups
@@ -54,6 +54,7 @@ private enum class StandardTab(val label: String, val icon: ImageVector) {
     STUDENTS("Students", Icons.Rounded.Groups),
     ATTENDANCE("Attendance", Icons.Rounded.FactCheck),
     MARKS("Marks", Icons.Rounded.Assessment),
+    FEES("Fees", Icons.Rounded.AccountBalanceWallet),
 }
 
 @Composable
@@ -65,9 +66,11 @@ fun StandardDetailScreen(
     attendanceSheets: List<AttendanceSheetItem>,
     tests: List<TestRecordItem>,
     onBack: () -> Unit,
-    onAddStudent: (String, List<String>, (String?) -> Unit) -> Unit,
+    onAddStudent: (String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
     onBulkAddStudents: (String, List<String>) -> Unit,
-    onUpdateStudent: (StudentItem, String, List<String>, (String?) -> Unit) -> Unit,
+    onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
+    onUpdateStudentFees: (StudentItem, String, Double, Double, String) -> Unit,
+    onBulkSetFees: (Double, String) -> Unit,
     onDeleteStudent: (StudentItem) -> Unit,
     onAddSubject: (String, Int, List<String>) -> Unit,
     onUpdateSubject: (SubjectItem, String, Int, Set<String>) -> Unit,
@@ -132,7 +135,7 @@ fun StandardDetailScreen(
             }
         }
 
-        // Tabs: Students | Attendance | Marks
+        // Stacked Icon + Label Tabs: Students | Attendance | Marks | Fees (never clips on compact screens)
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
@@ -153,25 +156,23 @@ fun StandardDetailScreen(
                         Tab(
                             selected = selectedTab == index,
                             onClick = { selectedTab = index },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
                             text = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = tab.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             },
                             modifier = Modifier
-                                .height(50.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .testTag("tab_${tab.name.lowercase()}"),
                         )
@@ -226,6 +227,14 @@ fun StandardDetailScreen(
                         onCreateTest = onCreateTest,
                         onSaveTest = onSaveTest,
                         onDeleteTest = onDeleteTest,
+                        onMessage = onMessage,
+                    )
+                    3 -> FeesTab(
+                        schoolName = schoolName,
+                        standardName = standard.name,
+                        students = students,
+                        onUpdateStudentFees = onUpdateStudentFees,
+                        onBulkSetFees = onBulkSetFees,
                         onMessage = onMessage,
                     )
                 }

@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,6 +53,10 @@ data class CachedStudentEntity(
     val name: String,
     val subjectIdsJson: String,
     val rollOrder: Int,
+    val parentPhone: String = "",
+    val totalFees: Double = 0.0,
+    val paidFees: Double = 0.0,
+    val feeDueDate: String = "",
 )
 
 @Entity(tableName = "cached_attendance")
@@ -171,7 +177,7 @@ interface ClassDao {
         CachedAttendanceEntity::class,
         CachedTestEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -181,13 +187,26 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_students ADD COLUMN parentPhone TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_students ADD COLUMN totalFees REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE cached_students ADD COLUMN paidFees REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE cached_students ADD COLUMN feeDueDate TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "class_management_cache.db",
-                ).fallbackToDestructiveMigration(dropAllTables = true).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { INSTANCE = it }
             }
     }
 }

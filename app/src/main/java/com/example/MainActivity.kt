@@ -125,9 +125,17 @@ private fun ClassManagementApp(
                         attendanceSheets = snapshot.attendanceSheets.filter { it.standardId == stdId },
                         tests = snapshot.tests.filter { it.standardId == stdId },
                         onBack = { vm.openStandard(null) },
-                        onAddStudent = { name, subs, onErr -> vm.addStudent(stdId, name, subs, onErr) },
+                        onAddStudent = { name, subs, phone, total, paid, due, onErr ->
+                            vm.addStudent(stdId, name, subs, phone, total, paid, due, onErr)
+                        },
                         onBulkAddStudents = { raw, subs -> vm.bulkAddStudents(stdId, raw, subs) },
-                        onUpdateStudent = { stu, name, subs, onErr -> vm.updateStudent(stu, name, subs, onErr) },
+                        onUpdateStudent = { stu, name, subs, phone, total, paid, due, onErr ->
+                            vm.updateStudent(stu, name, subs, phone, total, paid, due, onErr)
+                        },
+                        onUpdateStudentFees = { stu, phone, total, paid, due ->
+                            vm.updateStudentFees(stu, phone, total, paid, due)
+                        },
+                        onBulkSetFees = { total, due -> vm.bulkSetStandardFees(stdId, total, due) },
                         onDeleteStudent = { stu -> vm.deleteStudent(stu) },
                         onAddSubject = { name, max, assigned -> vm.addSubject(stdId, name, max, assigned) },
                         onUpdateSubject = { sub, name, max, assigned -> vm.updateSubjectAndEnrollment(sub, name, max, assigned) },
