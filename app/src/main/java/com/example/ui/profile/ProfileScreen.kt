@@ -27,8 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
@@ -48,7 +46,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,45 +56,34 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.data.ThemeMode
 import com.example.data.todayIsoDate
-import com.example.ui.auth.signOutTeacher
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.state.ClassDataSnapshot
-import com.example.ui.state.SyncStatus
 import com.example.ui.theme.extColors
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(
     snapshot: ClassDataSnapshot,
-    syncStatus: SyncStatus,
     themeMode: ThemeMode,
     onBack: () -> Unit,
     onSaveProfile: (String, String, ThemeMode) -> Unit,
     onSetTheme: (ThemeMode) -> Unit,
-    onSyncNow: () -> Unit,
     onBuildBackupJson: () -> String,
     onImportBackupJson: (String) -> Unit,
-    onDeleteAccountData: ((Boolean) -> Unit) -> Unit,
+    onEraseAllData: () -> Unit,
     onMessage: (String) -> Unit,
 ) {
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val initialName = snapshot.profile?.displayName?.ifBlank { "Teacher" } ?: "Teacher"
     val initialSchool = snapshot.profile?.schoolName.orEmpty()
-    val email = snapshot.profile?.email?.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }.orEmpty()
 
     var displayName by remember(initialName) { mutableStateOf(initialName) }
     var schoolName by remember(initialSchool) { mutableStateOf(initialSchool) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showEraseConfirm by remember { mutableStateOf(false) }
 
     // Backup JSON Export launcher (SAF)
     val exportLauncher = rememberLauncherForActivityResult(
@@ -219,7 +205,7 @@ fun ProfileScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = email.ifBlank { "Signed in with Google" },
+                                text = "Stored on this phone (no sign-in)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -232,7 +218,7 @@ fun ProfileScreen(
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("Full name") },
+                        label = { Text("Teacher name") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -295,7 +281,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Sync & Backup Card
+            // Local Backup & Restore Card
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -310,7 +296,7 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Cloud Sync & Backup",
+                            text = "Local Backup & Restore",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -319,7 +305,7 @@ fun ProfileScreen(
                             color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
                             Text(
-                                text = syncStatus.label,
+                                text = "On device",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -333,21 +319,6 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = {
-                            onSyncNow()
-                            onMessage("Syncing with Firebase…")
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sync Now")
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -380,7 +351,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Auth Info Note
+            // Local Storage Info Note
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
@@ -398,71 +369,43 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "This app uses Google Sign-In with Cloud Firestore for secure multi-device sync and a local Room offline cache. To add Email/Password login later, enable it in Firebase Console → Authentication.",
+                        text = "No sign-in or internet is required. All classes, students, attendance sheets, and marks are saved directly on this phone. Use Export JSON regularly if you want a backup before switching phones or uninstalling the app.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            // Logout & Delete Account
-            Button(
-                onClick = { signOutTeacher(credentialManager, scope) },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("logout_button"),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Log Out")
-            }
-
+            // Erase All Local Data
             OutlinedButton(
-                onClick = { showDeleteConfirm = true },
+                onClick = { showEraseConfirm = true },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.extColors.redText),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .testTag("delete_account_button"),
+                    .testTag("erase_all_data_button"),
             ) {
                 Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Delete Account & Data")
+                Text("Erase All Local Data")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
-    if (showDeleteConfirm) {
+    if (showEraseConfirm) {
         ConfirmDeleteDialog(
-            title = "Delete account & all data?",
-            message = "This permanently erases your standards, students, attendance sheets, and marks from this device and Firebase Cloud, then signs you out.",
-            confirmLabel = "Delete Everything",
+            title = "Erase all data on this phone?",
+            message = "This permanently deletes all standards, students, attendance sheets, and marks stored on this device. Export a JSON backup first if you want to keep a copy.",
+            confirmLabel = "Erase Everything",
             onConfirm = {
-                showDeleteConfirm = false
-                onDeleteAccountData { ok ->
-                    if (ok) {
-                        scope.launch {
-                            try {
-                                Firebase.auth.currentUser?.delete()
-                            } catch (_: Exception) {
-                                // May require recent sign-in; still sign out cleanly
-                            } finally {
-                                signOutTeacher(credentialManager, scope)
-                            }
-                        }
-                    }
-                }
+                showEraseConfirm = false
+                onEraseAllData()
+                onBack()
             },
-            onDismiss = { showDeleteConfirm = false },
+            onDismiss = { showEraseConfirm = false },
         )
     }
 }

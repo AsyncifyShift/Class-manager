@@ -7,15 +7,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -30,15 +27,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ClassRepository
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
-import com.example.ui.auth.AuthScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.profile.ProfileScreen
 import com.example.ui.standard.StandardDetailScreen
 import com.example.ui.state.ClassViewModel
 import com.example.ui.theme.ClassManagementTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -56,7 +49,7 @@ class MainActivity : ComponentActivity() {
             }
 
             ClassManagementTheme(darkTheme = isDark) {
-                AppContent(
+                ClassManagementApp(
                     themePrefs = themePrefs,
                     themeMode = savedTheme,
                     isDarkNow = isDark,
@@ -67,50 +60,12 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppContent(
-    themePrefs: ThemePreferences,
-    themeMode: ThemeMode,
-    isDarkNow: Boolean,
-) {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        // Key composition and ViewModel by UID so signing out / switching accounts tears down state cleanly
-        key(user.uid) {
-            AuthenticatedClassApp(
-                userId = user.uid,
-                userDisplayName = user.displayName.orEmpty(),
-                userEmail = user.email.orEmpty(),
-                themePrefs = themePrefs,
-                themeMode = themeMode,
-                isDarkNow = isDarkNow,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AuthenticatedClassApp(
-    userId: String,
-    userDisplayName: String,
-    userEmail: String,
+private fun ClassManagementApp(
     themePrefs: ThemePreferences,
     themeMode: ThemeMode,
     isDarkNow: Boolean,
 ) {
     val vm: ClassViewModel = viewModel(
-        key = userId,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -119,16 +74,12 @@ private fun AuthenticatedClassApp(
                 ClassViewModel(
                     repository = ClassRepository(app),
                     themePrefs = themePrefs,
-                    currentUserId = userId,
-                    userDisplayNameFallback = userDisplayName,
-                    userEmailFallback = userEmail,
                 )
             }
         },
     )
 
     val snapshot by vm.dataState.collectAsStateWithLifecycle()
-    val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
     val selectedStandardId by vm.selectedStandardId.collectAsStateWithLifecycle()
     var showProfile by remember { mutableStateOf(false) }
 
@@ -153,15 +104,13 @@ private fun AuthenticatedClassApp(
                 showProfile -> {
                     ProfileScreen(
                         snapshot = snapshot,
-                        syncStatus = syncStatus,
                         themeMode = themeMode,
                         onBack = { showProfile = false },
                         onSaveProfile = { name, school, mode -> vm.updateProfile(name, school, mode) },
                         onSetTheme = { vm.setThemeMode(it) },
-                        onSyncNow = { vm.startSync() },
                         onBuildBackupJson = { vm.buildBackupJson() },
                         onImportBackupJson = { vm.importBackupJson(it) },
-                        onDeleteAccountData = { cb -> vm.deleteAccountData(cb) },
+                        onEraseAllData = { vm.eraseAllLocalData() },
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                     )
                 }
@@ -196,7 +145,6 @@ private fun AuthenticatedClassApp(
                 else -> {
                     HomeScreen(
                         snapshot = snapshot,
-                        syncStatus = syncStatus,
                         currentThemeMode = themeMode,
                         isDarkNow = isDarkNow,
                         onToggleTheme = {

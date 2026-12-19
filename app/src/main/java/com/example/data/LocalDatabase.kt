@@ -83,11 +83,20 @@ interface ClassDao {
     @Query("SELECT * FROM cached_profiles WHERE userId = :userId LIMIT 1")
     fun observeProfile(userId: String): Flow<CachedProfileEntity?>
 
+    @Query("SELECT * FROM cached_profiles WHERE userId = :userId LIMIT 1")
+    suspend fun getProfile(userId: String): CachedProfileEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProfile(profile: CachedProfileEntity)
 
     @Query("SELECT * FROM cached_standards WHERE userId = :userId ORDER BY createdAtMillis ASC")
     fun observeStandards(userId: String): Flow<List<CachedStandardEntity>>
+
+    @Query("SELECT * FROM cached_standards WHERE userId = :userId AND id = :id LIMIT 1")
+    suspend fun getStandardById(userId: String, id: String): CachedStandardEntity?
+
+    @Query("SELECT COUNT(*) FROM cached_standards WHERE userId = :userId")
+    suspend fun getStandardsCount(userId: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStandards(items: List<CachedStandardEntity>)
@@ -112,6 +121,9 @@ interface ClassDao {
 
     @Query("SELECT * FROM cached_students WHERE userId = :userId ORDER BY rollOrder ASC, name ASC")
     fun observeStudents(userId: String): Flow<List<CachedStudentEntity>>
+
+    @Query("SELECT * FROM cached_students WHERE userId = :userId AND id = :id LIMIT 1")
+    suspend fun getStudentById(userId: String, id: String): CachedStudentEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStudents(items: List<CachedStudentEntity>)

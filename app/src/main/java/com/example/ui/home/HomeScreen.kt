@@ -28,15 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Book
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -68,14 +66,12 @@ import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatTile
 import com.example.ui.state.ClassDataSnapshot
-import com.example.ui.state.SyncStatus
 import com.example.ui.theme.BrandIndigo
 import com.example.ui.theme.extColors
 
 @Composable
 fun HomeScreen(
     snapshot: ClassDataSnapshot,
-    syncStatus: SyncStatus,
     currentThemeMode: ThemeMode,
     isDarkNow: Boolean,
     onToggleTheme: () -> Unit,
@@ -179,12 +175,7 @@ fun HomeScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Sync Status Pill
-                    val syncIcon = when (syncStatus) {
-                        SyncStatus.SYNCED -> Icons.Rounded.CloudDone
-                        SyncStatus.SYNCING -> Icons.Rounded.CloudSync
-                        SyncStatus.OFFLINE -> Icons.Rounded.CloudOff
-                    }
+                    // Local Storage Pill
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color.White.copy(alpha = 0.18f),
@@ -194,14 +185,14 @@ fun HomeScreen(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Icon(
-                                imageVector = syncIcon,
+                                imageVector = Icons.Rounded.PhoneAndroid,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = syncStatus.label,
+                                text = "Saved on this phone",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                             )

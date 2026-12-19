@@ -12,9 +12,7 @@ import com.example.data.TeacherProfileItem
 import com.example.data.TestRecordItem
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,12 +23,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-enum class SyncStatus(val label: String) {
-    SYNCING("Syncing…"),
-    SYNCED("Synced"),
-    OFFLINE("Offline cache"),
-}
 
 data class ClassDataSnapshot(
     val profile: TeacherProfileItem? = null,
@@ -45,21 +37,14 @@ data class ClassDataSnapshot(
 class ClassViewModel(
     private val repository: ClassRepository,
     private val themePrefs: ThemePreferences,
-    private val currentUserId: String,
-    private val userDisplayNameFallback: String,
-    private val userEmailFallback: String,
+    private val currentUserId: String = ClassRepository.LOCAL_USER_ID,
 ) : ViewModel() {
-
-    private val _syncStatus = MutableStateFlow(SyncStatus.SYNCING)
-    val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
 
     private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbar = _snackbar.asSharedFlow()
 
     private val _selectedStandardId = MutableStateFlow<String?>(null)
     val selectedStandardId: StateFlow<String?> = _selectedStandardId.asStateFlow()
-
-    private val _syncJobs = mutableListOf<Job>()
 
     val dataState: StateFlow<ClassDataSnapshot> = combine(
         repository.observeCachedProfile(currentUserId),
@@ -80,11 +65,8 @@ class ClassViewModel(
             isLoaded = true,
         )
     }.catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        Log.w(TAG, "Error reading cached data", firestoreError ?: error)
+        if (error is CancellationException) throw error
+        Log.w(TAG, "Error reading local database", error)
         _snackbar.tryEmit("Unable to load local class data.")
     }.stateIn(
         scope = viewModelScope,
@@ -93,60 +75,13 @@ class ClassViewModel(
     )
 
     init {
-        startSync()
-    }
-
-    fun startSync() {
-        stopSync()
-        _syncStatus.value = SyncStatus.SYNCING
-
         viewModelScope.launch {
-            val boot = repository.ensureProfileAndStarterData(
-                userId = currentUserId,
-                displayNameFallback = userDisplayNameFallback,
-                emailFallback = userEmailFallback,
-            )
+            val boot = repository.ensureLocalProfileAndStarterData(currentUserId)
             if (boot.isFailure) {
-                Log.w(TAG, "Profile bootstrap failed", boot.exceptionOrNull())
-                _syncStatus.value = SyncStatus.OFFLINE
+                Log.w(TAG, "Local bootstrap failed", boot.exceptionOrNull())
+                emitMessage("Could not prepare local storage.")
             }
         }
-
-        val streams = listOf(
-            repository.syncProfileStream(currentUserId),
-            repository.syncStandardsStream(currentUserId),
-            repository.syncSubjectsStream(currentUserId),
-            repository.syncStudentsStream(currentUserId),
-            repository.syncAttendanceStream(currentUserId),
-            repository.syncTestsStream(currentUserId),
-        )
-        streams.forEach { flow ->
-            val job = viewModelScope.launch {
-                flow
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        Log.w(TAG, "Firestore sync stream error", firestoreError ?: error)
-                        _syncStatus.value = SyncStatus.OFFLINE
-                    }
-                    .collect {
-                        _syncStatus.value = SyncStatus.SYNCED
-                    }
-            }
-            _syncJobs.add(job)
-        }
-    }
-
-    fun stopSync() {
-        _syncJobs.forEach { it.cancel() }
-        _syncJobs.clear()
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        stopSync()
     }
 
     fun emitMessage(message: String) {
@@ -164,12 +99,17 @@ class ClassViewModel(
             themePrefs.setThemeMode(mode)
             val profile = dataState.value.profile
             if (profile != null) {
-                repository.updateProfile(profile.displayName, profile.schoolName, mode)
+                repository.updateProfile(profile.displayName, profile.schoolName, mode, currentUserId)
             }
         }
     }
 
-    fun updateProfile(displayName: String, schoolName: String, themeMode: ThemeMode, onDone: (Boolean) -> Unit = {}) {
+    fun updateProfile(
+        displayName: String,
+        schoolName: String,
+        themeMode: ThemeMode,
+        onDone: (Boolean) -> Unit = {},
+    ) {
         val trimmed = displayName.trim()
         if (trimmed.isEmpty()) {
             emitMessage("Please enter your name.")
@@ -178,12 +118,12 @@ class ClassViewModel(
         }
         viewModelScope.launch {
             themePrefs.setThemeMode(themeMode)
-            val res = repository.updateProfile(trimmed, schoolName, themeMode)
+            val res = repository.updateProfile(trimmed, schoolName, themeMode, currentUserId)
             if (res.isSuccess) {
                 emitMessage("Profile saved ✔")
                 onDone(true)
             } else {
-                emitMessage(res.exceptionOrNull()?.localizedMessage ?: "Saved locally; will sync later.")
+                emitMessage(res.exceptionOrNull()?.localizedMessage ?: "Could not save profile.")
                 onDone(false)
             }
         }
@@ -204,12 +144,12 @@ class ClassViewModel(
             return
         }
         viewModelScope.launch {
-            val res = repository.addStandard(trimmed)
+            val res = repository.addStandard(trimmed, currentUserId)
             if (res.isSuccess) {
                 emitMessage("Added $trimmed")
                 onResult(true)
             } else {
-                emitMessage(res.exceptionOrNull()?.localizedMessage ?: "Failed to sync standard.")
+                emitMessage(res.exceptionOrNull()?.localizedMessage ?: "Failed to add standard.")
                 onResult(false)
             }
         }
@@ -222,7 +162,7 @@ class ClassViewModel(
             return
         }
         viewModelScope.launch {
-            val res = repository.renameStandard(standardId, trimmed)
+            val res = repository.renameStandard(standardId, trimmed, currentUserId)
             emitMessage(if (res.isSuccess) "Renamed to $trimmed" else "Rename failed: ${res.exceptionOrNull()?.localizedMessage}")
         }
     }
@@ -239,6 +179,7 @@ class ClassViewModel(
                 students = snapshot.students,
                 sheets = snapshot.attendanceSheets,
                 tests = snapshot.tests,
+                userId = currentUserId,
             )
             emitMessage(if (res.isSuccess) "Standard deleted" else "Delete failed: ${res.exceptionOrNull()?.localizedMessage}")
         }
@@ -271,6 +212,7 @@ class ClassViewModel(
                 sortOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1,
                 assignedStudentIds = assignedStudentIds,
                 allStudentsInStandard = students,
+                userId = currentUserId,
             )
             emitMessage(if (res.isSuccess) "Added subject $trimmed" else "Failed to add subject")
         }
@@ -290,6 +232,7 @@ class ClassViewModel(
                 newMaxMarks = newMaxMarks.coerceIn(1, 10000),
                 assignedStudentIds = assignedStudentIds,
                 allStudentsInStandard = students,
+                userId = currentUserId,
             )
             emitMessage(if (res.isSuccess) "Updated ${newName.trim()}" else "Update failed")
         }
@@ -298,7 +241,7 @@ class ClassViewModel(
     fun deleteSubject(subject: SubjectItem) {
         val students = dataState.value.students.filter { it.standardId == subject.standardId }
         viewModelScope.launch {
-            val res = repository.deleteSubject(subject, students)
+            val res = repository.deleteSubject(subject, students, currentUserId)
             emitMessage(if (res.isSuccess) "Deleted ${subject.name}" else "Delete failed")
         }
     }
@@ -319,9 +262,9 @@ class ClassViewModel(
         onError(null)
         val nextRoll = (existing.maxOfOrNull { it.rollOrder } ?: 0) + 1
         viewModelScope.launch {
-            val res = repository.addStudent(standardId, trimmed, subjectIds, nextRoll)
+            val res = repository.addStudent(standardId, trimmed, subjectIds, nextRoll, currentUserId)
             if (res.isSuccess) emitMessage("Added $trimmed")
-            else emitMessage("Could not sync student: ${res.exceptionOrNull()?.localizedMessage}")
+            else emitMessage("Could not add student: ${res.exceptionOrNull()?.localizedMessage}")
         }
     }
 
@@ -336,12 +279,15 @@ class ClassViewModel(
                 existingNames = existingNames,
                 defaultSubjectIds = defaultSubjectIds,
                 startingRollOrder = nextRoll,
+                userId = currentUserId,
             )
             val result = res.getOrNull()
             if (result != null) {
                 val msg = buildString {
                     append("Added ${result.added} student${if (result.added == 1) "" else "s"}")
-                    if (result.skippedDuplicates > 0) append(" • Skipped ${result.skippedDuplicates} duplicate${if (result.skippedDuplicates == 1) "" else "s"}")
+                    if (result.skippedDuplicates > 0) {
+                        append(" • Skipped ${result.skippedDuplicates} duplicate${if (result.skippedDuplicates == 1) "" else "s"}")
+                    }
                 }
                 emitMessage(msg)
             } else {
@@ -367,7 +313,7 @@ class ClassViewModel(
         }
         onError(null)
         viewModelScope.launch {
-            val res = repository.updateStudent(student.id, trimmed, subjectIds)
+            val res = repository.updateStudent(student.id, trimmed, subjectIds, currentUserId)
             emitMessage(if (res.isSuccess) "Updated $trimmed" else "Update failed")
         }
     }
@@ -377,7 +323,7 @@ class ClassViewModel(
         val sheets = snapshot.attendanceSheets.filter { it.standardId == student.standardId }
         val tests = snapshot.tests.filter { it.standardId == student.standardId }
         viewModelScope.launch {
-            val res = repository.deleteStudentCascade(student, sheets, tests)
+            val res = repository.deleteStudentCascade(student, sheets, tests, currentUserId)
             emitMessage(if (res.isSuccess) "Removed ${student.name}" else "Remove failed")
         }
     }
@@ -392,7 +338,7 @@ class ClassViewModel(
         onCreated: (String) -> Unit = {},
     ) {
         viewModelScope.launch {
-            val res = repository.createAttendanceSheet(standardId, title, subjectName, date)
+            val res = repository.createAttendanceSheet(standardId, title, subjectName, date, currentUserId)
             val id = res.getOrNull()
             if (id != null) {
                 emitMessage("Created attendance sheet")
@@ -405,16 +351,16 @@ class ClassViewModel(
 
     fun saveAttendanceSheet(sheet: AttendanceSheetItem) {
         viewModelScope.launch {
-            val res = repository.updateAttendanceSheet(sheet)
+            val res = repository.updateAttendanceSheet(sheet, currentUserId)
             if (res.isFailure) {
-                emitMessage("Saved offline; sync error: ${res.exceptionOrNull()?.localizedMessage}")
+                emitMessage("Could not save attendance: ${res.exceptionOrNull()?.localizedMessage}")
             }
         }
     }
 
     fun deleteAttendanceSheet(sheetId: String) {
         viewModelScope.launch {
-            val res = repository.deleteAttendanceSheet(sheetId)
+            val res = repository.deleteAttendanceSheet(sheetId, currentUserId)
             emitMessage(if (res.isSuccess) "Attendance sheet deleted" else "Delete failed")
         }
     }
@@ -430,7 +376,7 @@ class ClassViewModel(
     ) {
         val subjects = dataState.value.subjects.filter { it.standardId == standardId }
         viewModelScope.launch {
-            val res = repository.createTestRecord(standardId, className, testName, date, subjects)
+            val res = repository.createTestRecord(standardId, className, testName, date, subjects, currentUserId)
             val id = res.getOrNull()
             if (id != null) {
                 emitMessage("Created \"$testName\"")
@@ -443,16 +389,16 @@ class ClassViewModel(
 
     fun saveTestRecord(test: TestRecordItem) {
         viewModelScope.launch {
-            val res = repository.updateTestRecord(test)
+            val res = repository.updateTestRecord(test, currentUserId)
             if (res.isFailure) {
-                emitMessage("Saved offline; sync error: ${res.exceptionOrNull()?.localizedMessage}")
+                emitMessage("Could not save marks: ${res.exceptionOrNull()?.localizedMessage}")
             }
         }
     }
 
     fun deleteTestRecord(testId: String) {
         viewModelScope.launch {
-            val res = repository.deleteTestRecord(testId)
+            val res = repository.deleteTestRecord(testId, currentUserId)
             emitMessage(if (res.isSuccess) "Test deleted" else "Delete failed")
         }
     }
@@ -473,28 +419,20 @@ class ClassViewModel(
 
     fun importBackupJson(json: String) {
         viewModelScope.launch {
-            val res = repository.importBackupJson(json)
+            val res = repository.importBackupJson(json, currentUserId)
             emitMessage(res.getOrElse { "Import failed: ${it.localizedMessage}" })
         }
     }
 
-    fun deleteAccountData(onComplete: (Boolean) -> Unit) {
-        val s = dataState.value
-        stopSync()
+    fun eraseAllLocalData(onComplete: (Boolean) -> Unit = {}) {
+        _selectedStandardId.value = null
         viewModelScope.launch {
-            val res = repository.deleteAllUserData(
-                userId = currentUserId,
-                standards = s.standards,
-                subjects = s.subjects,
-                students = s.students,
-                sheets = s.attendanceSheets,
-                tests = s.tests,
-            )
+            val res = repository.deleteAllUserData(currentUserId)
             if (res.isSuccess) {
+                emitMessage("All local data erased")
                 onComplete(true)
             } else {
-                emitMessage("Could not delete cloud data: ${res.exceptionOrNull()?.localizedMessage}")
-                startSync()
+                emitMessage("Could not erase data: ${res.exceptionOrNull()?.localizedMessage}")
                 onComplete(false)
             }
         }
