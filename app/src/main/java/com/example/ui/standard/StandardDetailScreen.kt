@@ -158,13 +158,15 @@ fun StandardDetailScreen(
                                     Icon(
                                         imageVector = tab.icon,
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = tab.label,
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             },

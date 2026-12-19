@@ -200,6 +200,7 @@ fun AttendanceTab(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Bottom,
                             ) {
                                 OutlinedTextField(
                                     value = activeSheet.subjectName,
@@ -224,13 +225,14 @@ fun AttendanceTab(
                                         ).show()
                                     },
                                     shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
                                     modifier = Modifier
                                         .height(56.dp)
                                         .testTag("attendance_date_button"),
                                 ) {
                                     Icon(Icons.Rounded.CalendarMonth, contentDescription = "Pick date", modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(activeSheet.date, maxLines = 1)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(activeSheet.date, maxLines = 1, softWrap = false)
                                 }
                             }
 
@@ -437,6 +439,7 @@ fun AttendanceTab(
                             previewPoster = bmp to fileName
                         },
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -444,7 +447,7 @@ fun AttendanceTab(
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Preview & Share")
+                        Text("Preview & Share", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
