@@ -1,5 +1,6 @@
 package com.example.ui.standard
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -115,7 +116,7 @@ fun FeesTab(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "fees_kpi") {
+            item(key = "fees_kpi", contentType = "kpi") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -126,7 +127,7 @@ fun FeesTab(
                 }
             }
 
-            item(key = "fees_actions") {
+            item(key = "fees_actions", contentType = "actions") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -191,7 +192,7 @@ fun FeesTab(
                 }
             }
 
-            item(key = "fees_filters") {
+            item(key = "fees_filters", contentType = "filters") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -215,7 +216,7 @@ fun FeesTab(
             }
 
             if (filteredStudents.isEmpty()) {
-                item(key = "empty_fees") {
+                item(key = "empty_fees", contentType = "empty") {
                     EmptyStateCard(
                         icon = Icons.Rounded.AccountBalanceWallet,
                         title = if (students.isEmpty()) "No students yet" else "No students in this filter",
@@ -227,225 +228,38 @@ fun FeesTab(
                     )
                 }
             } else {
-                itemsIndexed(filteredStudents, key = { _, s -> s.id }) { idx, student ->
-                    val (badgeBg, badgeFg, badgeText) = when (student.feeStatus) {
-                        FeeStatus.PAID -> Triple(
-                            MaterialTheme.extColors.greenBg,
-                            MaterialTheme.extColors.greenText,
-                            "Paid • ${formatFeeAmount(student.totalFees)}",
-                        )
-                        FeeStatus.PARTIAL -> Triple(
-                            MaterialTheme.extColors.yellowBg,
-                            MaterialTheme.extColors.yellowText,
-                            "Due ${formatFeeAmount(student.pendingFees)}",
-                        )
-                        FeeStatus.UNPAID -> Triple(
-                            MaterialTheme.extColors.redBg,
-                            MaterialTheme.extColors.redText,
-                            "Unpaid • ${formatFeeAmount(student.pendingFees)}",
-                        )
-                        FeeStatus.NOT_SET -> Triple(
-                            MaterialTheme.extColors.grayBg,
-                            MaterialTheme.extColors.grayText,
-                            "Fee not set",
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(16.dp))
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { editingStudent = student },
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${idx + 1}.",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(30.dp),
+                itemsIndexed(
+                    items = filteredStudents,
+                    key = { _, s -> s.id },
+                    contentType = { _, _ -> "fee_student_card" },
+                ) { idx, student ->
+                    StudentFeeRowCard(
+                        index = idx + 1,
+                        student = student,
+                        onEdit = { editingStudent = student },
+                        onAddPayment = { payingStudent = student },
+                        onMarkPaid = {
+                            onUpdateStudentFees(
+                                student,
+                                student.parentPhone,
+                                student.totalFees,
+                                student.totalFees,
+                                student.feeDueDate,
+                            )
+                        },
+                        onSendReminder = {
+                            reminderItems = listOf(
+                                ParentMessageItem(
+                                    studentId = student.id,
+                                    studentName = student.name,
+                                    parentPhone = student.parentPhone,
+                                    message = ParentMessenger.buildFeeReminderMessage(student, standardName, schoolName),
+                                    badgeText = "${formatFeeAmount(student.pendingFees)} due",
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = student.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Phone,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(12.dp),
-                                        )
-                                        Text(
-                                            text = student.parentPhone.ifBlank { "Tap to add parent number" },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (student.parentPhone.isNotBlank()) {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            } else {
-                                                MaterialTheme.extColors.yellowText
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = { editingStudent = student }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Update fees for ${student.name}",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                if (student.pendingFees > 0.0 && student.totalFees > 0.0) {
-                                    IconButton(
-                                        onClick = {
-                                            reminderItems = listOf(
-                                                ParentMessageItem(
-                                                    studentId = student.id,
-                                                    studentName = student.name,
-                                                    parentPhone = student.parentPhone,
-                                                    message = ParentMessenger.buildFeeReminderMessage(student, standardName, schoolName),
-                                                    badgeText = "${formatFeeAmount(student.pendingFees)} due",
-                                                )
-                                            )
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = "Send fee reminder to ${student.name}'s parent",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = badgeBg,
-                                ) {
-                                    Text(
-                                        text = badgeText,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeFg,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
-                                if (student.feeDueDate.isNotBlank() && student.feeStatus == FeeStatus.PAID) {
-                                    Text(
-                                        text = "Paid (${student.feeDueDate})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                } else if (student.feeStatus == FeeStatus.PARTIAL || student.feeStatus == FeeStatus.UNPAID) {
-                                    Text(
-                                        text = "Paid ${formatFeeAmount(student.paidFees)} / ${formatFeeAmount(student.totalFees)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            when {
-                                student.feeStatus == FeeStatus.NOT_SET -> {
-                                    OutlinedButton(
-                                        onClick = { editingStudent = student },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Add Fee", maxLines = 1)
-                                    }
-                                }
-                                student.pendingFees > 0.0 -> {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Button(
-                                            onClick = { payingStudent = student },
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp),
-                                        ) {
-                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Add Payment", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                onUpdateStudentFees(
-                                                    student,
-                                                    student.parentPhone,
-                                                    student.totalFees,
-                                                    student.totalFees,
-                                                    student.feeDueDate,
-                                                )
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.extColors.greenText),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp),
-                                        ) {
-                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Mark Paid", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                                else -> {
-                                    OutlinedButton(
-                                        onClick = { editingStudent = student },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Update Fee Details", maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                            )
+                        },
+                        modifier = Modifier.animateItem(fadeInSpec = tween(160), fadeOutSpec = tween(130)),
+                    )
                 }
             }
         }
@@ -495,5 +309,212 @@ fun FeesTab(
             onMessage = onMessage,
             onDismiss = { reminderItems = null },
         )
+    }
+}
+
+@Composable
+private fun StudentFeeRowCard(
+    index: Int,
+    student: StudentItem,
+    onEdit: () -> Unit,
+    onAddPayment: () -> Unit,
+    onMarkPaid: () -> Unit,
+    onSendReminder: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val (badgeBg, badgeFg, badgeText) = when (student.feeStatus) {
+        FeeStatus.PAID -> Triple(
+            MaterialTheme.extColors.greenBg,
+            MaterialTheme.extColors.greenText,
+            "Paid • ${formatFeeAmount(student.totalFees)}",
+        )
+        FeeStatus.PARTIAL -> Triple(
+            MaterialTheme.extColors.yellowBg,
+            MaterialTheme.extColors.yellowText,
+            "Due ${formatFeeAmount(student.pendingFees)}",
+        )
+        FeeStatus.UNPAID -> Triple(
+            MaterialTheme.extColors.redBg,
+            MaterialTheme.extColors.redText,
+            "Unpaid • ${formatFeeAmount(student.pendingFees)}",
+        )
+        FeeStatus.NOT_SET -> Triple(
+            MaterialTheme.extColors.grayBg,
+            MaterialTheme.extColors.grayText,
+            "Fee not set",
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onEdit),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "$index.",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(30.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = student.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Phone,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = student.parentPhone.ifBlank { "Tap to add parent number" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (student.parentPhone.isNotBlank()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.extColors.yellowText
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Update fees for ${student.name}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                if (student.pendingFees > 0.0 && student.totalFees > 0.0) {
+                    IconButton(onClick = onSendReminder) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Send fee reminder to ${student.name}'s parent",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Surface(shape = RoundedCornerShape(50), color = badgeBg) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                if (student.feeDueDate.isNotBlank() && student.feeStatus == FeeStatus.PAID) {
+                    Text(
+                        text = "Paid (${student.feeDueDate})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (student.feeStatus == FeeStatus.PARTIAL || student.feeStatus == FeeStatus.UNPAID) {
+                    Text(
+                        text = "Paid ${formatFeeAmount(student.paidFees)} / ${formatFeeAmount(student.totalFees)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            when {
+                student.feeStatus == FeeStatus.NOT_SET -> {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add Fee", maxLines = 1)
+                    }
+                }
+                student.pendingFees > 0.0 -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = onAddPayment,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Add Payment", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onMarkPaid,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.extColors.greenText),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Mark Paid", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                else -> {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Update Fee Details", maxLines = 1)
+                    }
+                }
+            }
+        }
     }
 }

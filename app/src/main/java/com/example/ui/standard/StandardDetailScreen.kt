@@ -1,6 +1,14 @@
 package com.example.ui.standard
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -189,12 +197,21 @@ fun StandardDetailScreen(
                 .fillMaxWidth(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Box(
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { if (forward) it / 5 else -it / 5 } +
+                        fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { if (forward) -it / 6 else it / 6 } +
+                            fadeOut(tween(150)))
+                },
+                label = "standard_tab_transition",
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 840.dp),
-            ) {
-                when (selectedTab) {
+            ) { tab ->
+                when (tab) {
                     0 -> StudentsTab(
                         subjects = subjects,
                         students = students,

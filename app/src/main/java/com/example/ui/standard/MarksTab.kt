@@ -1,6 +1,7 @@
 package com.example.ui.standard
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import com.example.data.MarkGrade
 import com.example.data.MarkSortColumn
 import com.example.data.StudentItem
@@ -155,6 +157,24 @@ fun MarksTab(
         }
     }
 
+    var localClassName by remember(activeTest?.id) { mutableStateOf(activeTest?.className.orEmpty()) }
+    var localTestName by remember(activeTest?.id) { mutableStateOf(activeTest?.testName.orEmpty()) }
+
+    LaunchedEffect(activeTest?.id, activeTest?.className) {
+        val remote = activeTest?.className.orEmpty()
+        if (remote != localClassName) localClassName = remote
+    }
+    LaunchedEffect(activeTest?.id, activeTest?.testName) {
+        val remote = activeTest?.testName.orEmpty()
+        if (remote != localTestName) localTestName = remote
+    }
+    LaunchedEffect(activeTest?.id, localClassName, localTestName) {
+        val test = activeTest ?: return@LaunchedEffect
+        if (localClassName == test.className && localTestName == test.testName) return@LaunchedEffect
+        delay(320L)
+        onSaveTest(test.copy(className = localClassName, testName = localTestName))
+    }
+
     if (activeTest == null) {
         Box(
             modifier = Modifier
@@ -178,7 +198,7 @@ fun MarksTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // Test Controls Card
-                item(key = "test_controls") {
+                item(key = "test_controls", contentType = "header") {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -233,15 +253,15 @@ fun MarksTab(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 OutlinedTextField(
-                                    value = activeTest.className,
-                                    onValueChange = { onSaveTest(activeTest.copy(className = it)) },
+                                    value = localClassName,
+                                    onValueChange = { localClassName = it },
                                     label = { Text("Class name") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                 )
                                 OutlinedTextField(
-                                    value = activeTest.testName,
-                                    onValueChange = { onSaveTest(activeTest.copy(testName = it)) },
+                                    value = localTestName,
+                                    onValueChange = { localTestName = it },
                                     label = { Text("Test name") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
@@ -305,7 +325,7 @@ fun MarksTab(
 
                 // KPI Summary Strip
                 if (stats != null) {
-                    item(key = "marks_kpi") {
+                    item(key = "marks_kpi", contentType = "kpi") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -319,7 +339,7 @@ fun MarksTab(
 
                 // Sortable Table Header
                 if (activeSubject != null) {
-                    item(key = "sort_header") {
+                    item(key = "sort_header", contentType = "sort_header") {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
@@ -367,7 +387,7 @@ fun MarksTab(
 
                 // Student Marks Rows
                 if (activeSubject == null) {
-                    item(key = "no_subjects") {
+                    item(key = "no_subjects", contentType = "empty") {
                         EmptyStateCard(
                             icon = Icons.Rounded.Book,
                             title = "No subjects yet",
@@ -377,7 +397,7 @@ fun MarksTab(
                         )
                     }
                 } else if (sortedStudents.isEmpty()) {
-                    item(key = "no_enrolled") {
+                    item(key = "no_enrolled", contentType = "empty") {
                         EmptyStateCard(
                             icon = Icons.Rounded.Assessment,
                             title = "No students enrolled in ${activeSubject.name}",
@@ -387,67 +407,20 @@ fun MarksTab(
                         )
                     }
                 } else {
-                    itemsIndexed(sortedStudents, key = { _, s -> s.id }) { idx, student ->
+                    itemsIndexed(
+                        items = sortedStudents,
+                        key = { _, s -> s.id },
+                        contentType = { _, _ -> "mark_row" },
+                    ) { idx, student ->
                         val raw = activeTest.rawMark(activeSubject.id, student.id)
-                        val parsed = parseMark(raw, maxMarks)
-                        val (bg, fg) = when (parsed.grade) {
-                            MarkGrade.HIGH -> MaterialTheme.extColors.greenBg to MaterialTheme.extColors.greenText
-                            MarkGrade.MEDIUM -> MaterialTheme.extColors.yellowBg to MaterialTheme.extColors.yellowText
-                            MarkGrade.LOW -> MaterialTheme.extColors.redBg to MaterialTheme.extColors.redText
-                            MarkGrade.ABSENT, MarkGrade.EXAM, MarkGrade.EMPTY -> MaterialTheme.extColors.grayBg to MaterialTheme.extColors.grayText
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(16.dp))
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { editingMarkStudent = student },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${idx + 1}.",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(34.dp),
-                                )
-                                Text(
-                                    text = student.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = bg,
-                                ) {
-                                    Text(
-                                        text = buildString {
-                                            if (parsed.numericScore != null) {
-                                                append("${parsed.rawDisplay} / $maxMarks")
-                                                if (parsed.exceedsMax) append(" (Check)")
-                                            } else {
-                                                append(parsed.rawDisplay)
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = fg,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-                        }
+                        MarkStudentRow(
+                            index = idx + 1,
+                            student = student,
+                            rawMark = raw,
+                            maxMarks = maxMarks,
+                            onClick = { editingMarkStudent = student },
+                            modifier = Modifier.animateItem(fadeInSpec = tween(150), fadeOutSpec = tween(120)),
+                        )
                     }
                 }
             }
@@ -655,6 +628,77 @@ fun MarksTab(
             onMessage = onMessage,
             onDismiss = { previewPoster = null },
         )
+    }
+}
+
+@Composable
+private fun MarkStudentRow(
+    index: Int,
+    student: StudentItem,
+    rawMark: String,
+    maxMarks: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val parsed = remember(rawMark, maxMarks) { parseMark(rawMark, maxMarks) }
+    val displayText = remember(parsed, maxMarks) {
+        if (parsed.numericScore != null) {
+            if (parsed.exceedsMax) "${parsed.rawDisplay} / $maxMarks (Check)"
+            else "${parsed.rawDisplay} / $maxMarks"
+        } else {
+            parsed.rawDisplay
+        }
+    }
+    val (bg, fg) = when (parsed.grade) {
+        MarkGrade.HIGH -> MaterialTheme.extColors.greenBg to MaterialTheme.extColors.greenText
+        MarkGrade.MEDIUM -> MaterialTheme.extColors.yellowBg to MaterialTheme.extColors.yellowText
+        MarkGrade.LOW -> MaterialTheme.extColors.redBg to MaterialTheme.extColors.redText
+        MarkGrade.ABSENT, MarkGrade.EXAM, MarkGrade.EMPTY -> MaterialTheme.extColors.grayBg to MaterialTheme.extColors.grayText
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$index.",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(34.dp),
+            )
+            Text(
+                text = student.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = bg,
+            ) {
+                Text(
+                    text = displayText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = fg,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
     }
 }
 

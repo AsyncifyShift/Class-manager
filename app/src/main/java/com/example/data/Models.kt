@@ -1,5 +1,6 @@
 package com.example.data
 
+import androidx.compose.runtime.Immutable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -24,6 +25,7 @@ sealed interface UiState<out T> {
 
 // ---- Clean Domain UI Models ----
 
+@Immutable
 data class TeacherProfileItem(
     val userId: String,
     val displayName: String,
@@ -33,6 +35,7 @@ data class TeacherProfileItem(
     val starterSeeded: Boolean,
 )
 
+@Immutable
 data class StandardItem(
     val id: String,
     val name: String,
@@ -40,6 +43,7 @@ data class StandardItem(
     val updatedAtMillis: Long,
 )
 
+@Immutable
 data class SubjectItem(
     val id: String,
     val standardId: String,
@@ -55,6 +59,7 @@ enum class FeeStatus(val label: String) {
     UNPAID("Unpaid"),
 }
 
+@Immutable
 data class StudentItem(
     val id: String,
     val standardId: String,
@@ -78,6 +83,7 @@ data class StudentItem(
         }
 }
 
+@Immutable
 data class FeeStats(
     val totalExpected: Double,
     val totalCollected: Double,
@@ -122,6 +128,7 @@ fun formatFeeAmount(amount: Double): String {
 fun sanitizePhoneInput(raw: String): String =
     raw.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(20)
 
+@Immutable
 data class AttendanceSheetItem(
     val id: String,
     val standardId: String,
@@ -132,6 +139,7 @@ data class AttendanceSheetItem(
     val updatedAtMillis: Long,
 )
 
+@Immutable
 data class TestRecordItem(
     val id: String,
     val standardId: String,
@@ -164,6 +172,7 @@ enum class MarkGrade {
     EMPTY,
 }
 
+@Immutable
 data class ParsedMark(
     val rawDisplay: String,
     val numericScore: Double?,
@@ -200,6 +209,7 @@ fun parseMark(raw: String, maxMarks: Int): ParsedMark {
     return ParsedMark(formatted, number, pct, grade, exceeds)
 }
 
+@Immutable
 data class SubjectStats(
     val studentCount: Int,
     val scoredCount: Int,
@@ -232,6 +242,7 @@ fun computeSubjectStats(
     )
 }
 
+@Immutable
 data class AttendanceStats(
     val total: Int,
     val present: Int,

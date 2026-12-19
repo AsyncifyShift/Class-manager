@@ -1,6 +1,9 @@
 package com.example.ui.fees
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -266,11 +269,15 @@ fun StandardFeesScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Overall Summary Card
-                item(key = "overall_fees_card") {
+                item(key = "overall_fees_card", contentType = "overall_summary") {
+                    val animOverall by animateFloatAsState(
+                        targetValue = overallFraction,
+                        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+                        label = "overall_fee_progress",
+                    )
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 2.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(22.dp)),
@@ -369,7 +376,7 @@ fun StandardFeesScreen(
                             }
 
                             LinearProgressIndicator(
-                                progress = { overallFraction },
+                                progress = { animOverall },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(8.dp)
@@ -420,7 +427,7 @@ fun StandardFeesScreen(
                 }
 
                 // Filter & Sort Chips
-                item(key = "fees_filter_sort") {
+                item(key = "fees_filter_sort", contentType = "filters") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier
@@ -473,7 +480,7 @@ fun StandardFeesScreen(
                 }
 
                 if (filteredSummaries.isEmpty()) {
-                    item(key = "empty_class_fees") {
+                    item(key = "empty_class_fees", contentType = "empty") {
                         EmptyStateCard(
                             icon = Icons.Rounded.School,
                             title = if (summaries.isEmpty()) "No classes added yet" else "No classes match this filter",
@@ -485,7 +492,11 @@ fun StandardFeesScreen(
                         )
                     }
                 } else {
-                    items(filteredSummaries, key = { it.standard.id }) { item ->
+                    items(
+                        items = filteredSummaries,
+                        key = { it.standard.id },
+                        contentType = { "class_fee_card" },
+                    ) { item ->
                         StandardFeeCard(
                             summary = item,
                             onOpenFees = { onOpenStandardFees(item.standard.id) },
@@ -513,6 +524,7 @@ fun StandardFeesScreen(
                                     }
                                 }
                             },
+                            modifier = Modifier.animateItem(fadeInSpec = tween(180), fadeOutSpec = tween(150)),
                         )
                     }
                 }
@@ -594,6 +606,7 @@ private fun StandardFeeCard(
     onOpenFees: () -> Unit,
     onSetOrUpdateClassFees: () -> Unit,
     onRemindPending: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val (badgeBg, badgeFg, badgeText) = when {
         !summary.hasFeesConfigured -> Triple(
@@ -624,12 +637,16 @@ private fun StandardFeeCard(
         summary.collectionPercent >= 50 -> MaterialTheme.extColors.yellowText
         else -> MaterialTheme.extColors.redText
     }
+    val animProgress by animateFloatAsState(
+        targetValue = summary.collectionFraction,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "class_fee_progress_${summary.standard.id}",
+    )
 
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
@@ -698,7 +715,7 @@ private fun StandardFeeCard(
 
             if (summary.hasFeesConfigured) {
                 LinearProgressIndicator(
-                    progress = { summary.collectionFraction },
+                    progress = { animProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(7.dp)

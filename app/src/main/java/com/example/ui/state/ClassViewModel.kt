@@ -1,6 +1,7 @@
 package com.example.ui.state
 
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AttendanceSheetItem
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@Immutable
 data class ClassDataSnapshot(
     val profile: TeacherProfileItem? = null,
     val standards: List<StandardItem> = emptyList(),

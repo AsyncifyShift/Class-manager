@@ -1,5 +1,8 @@
 package com.example.ui.home
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -95,6 +98,29 @@ fun HomeScreen(
     val teacherName = snapshot.profile?.displayName?.ifBlank { "Teacher" } ?: "Teacher"
     val schoolName = snapshot.profile?.schoolName.orEmpty()
     val overallFeeStats = remember(snapshot.students) { computeFeeStats(snapshot.students) }
+    val standardSummaries = remember(
+        snapshot.standards,
+        snapshot.students,
+        snapshot.subjects,
+        snapshot.attendanceSheets,
+        snapshot.tests,
+    ) {
+        val studentsByStd = snapshot.students.groupBy { it.standardId }
+        val subjectsByStd = snapshot.subjects.groupingBy { it.standardId }.eachCount()
+        val sheetsByStd = snapshot.attendanceSheets.groupingBy { it.standardId }.eachCount()
+        val testsByStd = snapshot.tests.groupingBy { it.standardId }.eachCount()
+        snapshot.standards.map { std ->
+            val clsStudents = studentsByStd[std.id].orEmpty()
+            StandardCardSummary(
+                standard = std,
+                studentCount = clsStudents.size,
+                subjectCount = subjectsByStd[std.id] ?: 0,
+                sheetCount = sheetsByStd[std.id] ?: 0,
+                testCount = testsByStd[std.id] ?: 0,
+                feeStats = computeFeeStats(clsStudents),
+            )
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -219,7 +245,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Summary Strip
-                item(key = "overview_strip") {
+                item(key = "overview_strip", contentType = "overview") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -246,7 +272,7 @@ fun HomeScreen(
                 }
 
                 // Class-wise Fees Overview Shortcut
-                item(key = "fees_overview_card") {
+                item(key = "fees_overview_card", contentType = "fees_banner") {
                     FeesOverviewBannerCard(
                         stats = overallFeeStats,
                         standardCount = snapshot.standards.size,
@@ -254,7 +280,7 @@ fun HomeScreen(
                     )
                 }
 
-                item(key = "section_label") {
+                item(key = "section_label", contentType = "section_label") {
                     Text(
                         text = "Your Standards",
                         style = MaterialTheme.typography.titleMedium,
@@ -263,8 +289,8 @@ fun HomeScreen(
                     )
                 }
 
-                if (snapshot.standards.isEmpty()) {
-                    item(key = "empty_standards") {
+                if (standardSummaries.isEmpty()) {
+                    item(key = "empty_standards", contentType = "empty") {
                         EmptyStateCard(
                             icon = Icons.Rounded.School,
                             title = "No standards yet",
@@ -274,24 +300,22 @@ fun HomeScreen(
                         )
                     }
                 } else {
-                    items(snapshot.standards, key = { it.id }) { standard ->
-                        val classStudents = snapshot.students.filter { it.standardId == standard.id }
-                        val studentCount = classStudents.size
-                        val subjectCount = snapshot.subjects.count { it.standardId == standard.id }
-                        val sheetCount = snapshot.attendanceSheets.count { it.standardId == standard.id }
-                        val testCount = snapshot.tests.count { it.standardId == standard.id }
-                        val feeStats = computeFeeStats(classStudents)
-
+                    items(
+                        items = standardSummaries,
+                        key = { it.standard.id },
+                        contentType = { "standard_card" },
+                    ) { summary ->
                         StandardCard(
-                            standard = standard,
-                            studentCount = studentCount,
-                            subjectCount = subjectCount,
-                            sheetCount = sheetCount,
-                            testCount = testCount,
-                            feeStats = feeStats,
-                            onClick = { onOpenStandard(standard.id) },
-                            onRename = { editingStandard = standard },
-                            onDelete = { deletingStandard = standard },
+                            standard = summary.standard,
+                            studentCount = summary.studentCount,
+                            subjectCount = summary.subjectCount,
+                            sheetCount = summary.sheetCount,
+                            testCount = summary.testCount,
+                            feeStats = summary.feeStats,
+                            onClick = { onOpenStandard(summary.standard.id) },
+                            onRename = { editingStandard = summary.standard },
+                            onDelete = { deletingStandard = summary.standard },
+                            modifier = Modifier.animateItem(fadeInSpec = tween(180), fadeOutSpec = tween(150)),
                         )
                     }
                 }
@@ -339,6 +363,15 @@ fun HomeScreen(
     }
 }
 
+private data class StandardCardSummary(
+    val standard: StandardItem,
+    val studentCount: Int,
+    val subjectCount: Int,
+    val sheetCount: Int,
+    val testCount: Int,
+    val feeStats: FeeStats,
+)
+
 @Composable
 private fun StandardCard(
     standard: StandardItem,
@@ -350,12 +383,12 @@ private fun StandardCard(
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
@@ -485,13 +518,17 @@ private fun FeesOverviewBannerCard(
     onClick: () -> Unit,
 ) {
     val hasFees = stats.totalExpected > 0.0
-    val fraction = if (!hasFees) 0f else (stats.totalCollected / stats.totalExpected).toFloat().coerceIn(0f, 1f)
-    val percent = (fraction * 100f).toInt()
+    val targetFraction = if (!hasFees) 0f else (stats.totalCollected / stats.totalExpected).toFloat().coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        label = "home_fees_progress",
+    )
+    val percent = (targetFraction * 100f).toInt()
 
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(20.dp))
@@ -558,7 +595,7 @@ private fun FeesOverviewBannerCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     LinearProgressIndicator(
-                        progress = { fraction },
+                        progress = { animatedFraction },
                         modifier = Modifier
                             .weight(1f)
                             .height(6.dp)

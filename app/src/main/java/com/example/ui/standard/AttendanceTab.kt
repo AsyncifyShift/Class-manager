@@ -2,6 +2,16 @@ package com.example.ui.standard
 
 import android.app.DatePickerDialog
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,11 +68,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import com.example.data.AttendanceSheetItem
 import com.example.data.StudentItem
 import com.example.data.SubjectItem
@@ -131,6 +143,32 @@ fun AttendanceTab(
         }
     }
 
+    val absentStudents by remember(visibleStudents, activeSheet?.records) {
+        derivedStateOf {
+            val records = activeSheet?.records ?: return@derivedStateOf emptyList()
+            visibleStudents.filter { records[it.id] == "A" }
+        }
+    }
+
+    var localTitle by remember(activeSheet?.id) { mutableStateOf(activeSheet?.title.orEmpty()) }
+    var localSubject by remember(activeSheet?.id) { mutableStateOf(activeSheet?.subjectName.orEmpty()) }
+
+    LaunchedEffect(activeSheet?.id, activeSheet?.title) {
+        val remote = activeSheet?.title.orEmpty()
+        if (remote != localTitle) localTitle = remote
+    }
+    LaunchedEffect(activeSheet?.id, activeSheet?.subjectName) {
+        val remote = activeSheet?.subjectName.orEmpty()
+        if (remote != localSubject) localSubject = remote
+    }
+
+    LaunchedEffect(activeSheet?.id, localTitle, localSubject) {
+        val sheet = activeSheet ?: return@LaunchedEffect
+        if (localTitle == sheet.title && localSubject == sheet.subjectName) return@LaunchedEffect
+        delay(320L)
+        onSaveSheet(sheet.copy(title = localTitle, subjectName = localSubject))
+    }
+
     if (activeSheet == null) {
         Box(
             modifier = Modifier
@@ -153,7 +191,7 @@ fun AttendanceTab(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item(key = "sheet_header_card") {
+                item(key = "sheet_header_card", contentType = "header") {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -196,8 +234,8 @@ fun AttendanceTab(
                             }
 
                             OutlinedTextField(
-                                value = activeSheet.title,
-                                onValueChange = { onSaveSheet(activeSheet.copy(title = it)) },
+                                value = localTitle,
+                                onValueChange = { localTitle = it },
                                 label = { Text("Sheet title") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -209,8 +247,8 @@ fun AttendanceTab(
                                 verticalAlignment = Alignment.Bottom,
                             ) {
                                 OutlinedTextField(
-                                    value = activeSheet.subjectName,
-                                    onValueChange = { onSaveSheet(activeSheet.copy(subjectName = it)) },
+                                    value = localSubject,
+                                    onValueChange = { localSubject = it },
                                     label = { Text("Subject (optional)") },
                                     placeholder = { Text("All") },
                                     singleLine = true,
@@ -251,15 +289,19 @@ fun AttendanceTab(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     FilterChip(
-                                        selected = activeSheet.subjectName.isBlank(),
-                                        onClick = { onSaveSheet(activeSheet.copy(subjectName = "")) },
+                                        selected = localSubject.isBlank(),
+                                        onClick = {
+                                            localSubject = ""
+                                            onSaveSheet(activeSheet.copy(title = localTitle, subjectName = ""))
+                                        },
                                         label = { Text("All Students") },
                                     )
                                     subjects.forEach { subject ->
                                         FilterChip(
-                                            selected = activeSheet.subjectName.equals(subject.name, ignoreCase = true),
+                                            selected = localSubject.equals(subject.name, ignoreCase = true),
                                             onClick = {
-                                                onSaveSheet(activeSheet.copy(subjectName = subject.name))
+                                                localSubject = subject.name
+                                                onSaveSheet(activeSheet.copy(title = localTitle, subjectName = subject.name))
                                             },
                                             label = { Text(subject.name) },
                                         )
@@ -271,7 +313,7 @@ fun AttendanceTab(
                 }
 
                 // Live KPI Counters
-                item(key = "kpi_strip") {
+                item(key = "kpi_strip", contentType = "kpi") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -284,7 +326,7 @@ fun AttendanceTab(
                 }
 
                 // Mark All Present / Clear All
-                item(key = "bulk_actions") {
+                item(key = "bulk_actions", contentType = "actions") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -328,8 +370,11 @@ fun AttendanceTab(
                         }
 
                         // Automated Absent Parent Alert Queue
-                        val absentStudents = visibleStudents.filter { activeSheet.records[it.id] == "A" }
-                        if (absentStudents.isNotEmpty()) {
+                        AnimatedVisibility(
+                            visible = absentStudents.isNotEmpty(),
+                            enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                            exit = fadeOut(tween(150)) + shrinkVertically(tween(180)),
+                        ) {
                             Button(
                                 onClick = {
                                     absentMessageQueue = absentStudents.map { stu ->
@@ -372,7 +417,7 @@ fun AttendanceTab(
 
                 // Student P/A Rows
                 if (visibleStudents.isEmpty()) {
-                    item(key = "no_students_att") {
+                    item(key = "no_students_att", contentType = "empty") {
                         EmptyStateCard(
                             icon = Icons.Rounded.FactCheck,
                             title = "No students match this sheet",
@@ -380,88 +425,38 @@ fun AttendanceTab(
                         )
                     }
                 } else {
-                    itemsIndexed(visibleStudents, key = { _, s -> s.id }) { idx, student ->
+                    itemsIndexed(
+                        items = visibleStudents,
+                        key = { _, s -> s.id },
+                        contentType = { _, _ -> "attendance_row" },
+                    ) { idx, student ->
                         val status = activeSheet.records[student.id]
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(16.dp)),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${idx + 1}.",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(32.dp),
+                        AttendanceStudentRow(
+                            index = idx + 1,
+                            student = student,
+                            status = status,
+                            onToggle = { targetStatus ->
+                                val updated = activeSheet.records.toMutableMap()
+                                if (status == targetStatus) updated.remove(student.id) else updated[student.id] = targetStatus
+                                onSaveSheet(activeSheet.copy(records = updated))
+                            },
+                            onNotifyAbsent = {
+                                absentMessageQueue = listOf(
+                                    ParentMessageItem(
+                                        studentId = student.id,
+                                        studentName = student.name,
+                                        parentPhone = student.parentPhone,
+                                        message = ParentMessenger.buildAbsentMessage(
+                                            studentName = student.name,
+                                            standardName = standardName,
+                                            sheet = activeSheet,
+                                            schoolName = schoolName,
+                                        ),
+                                        badgeText = "Absent",
+                                    )
                                 )
-                                Text(
-                                    text = student.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (status == "A") {
-                                    IconButton(
-                                        onClick = {
-                                            absentMessageQueue = listOf(
-                                                ParentMessageItem(
-                                                    studentId = student.id,
-                                                    studentName = student.name,
-                                                    parentPhone = student.parentPhone,
-                                                    message = ParentMessenger.buildAbsentMessage(
-                                                        studentName = student.name,
-                                                        standardName = standardName,
-                                                        sheet = activeSheet,
-                                                        schoolName = schoolName,
-                                                    ),
-                                                    badgeText = "Absent",
-                                                )
-                                            )
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = "Notify ${student.name}'s parent",
-                                            tint = MaterialTheme.extColors.redText,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(4.dp))
-                                StatusToggleButton(
-                                    label = "P",
-                                    selected = status == "P",
-                                    selectedBg = MaterialTheme.extColors.greenBg,
-                                    selectedText = MaterialTheme.extColors.greenText,
-                                    onClick = {
-                                        val updated = activeSheet.records.toMutableMap()
-                                        if (status == "P") updated.remove(student.id) else updated[student.id] = "P"
-                                        onSaveSheet(activeSheet.copy(records = updated))
-                                    },
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                StatusToggleButton(
-                                    label = "A",
-                                    selected = status == "A",
-                                    selectedBg = MaterialTheme.extColors.redBg,
-                                    selectedText = MaterialTheme.extColors.redText,
-                                    onClick = {
-                                        val updated = activeSheet.records.toMutableMap()
-                                        if (status == "A") updated.remove(student.id) else updated[student.id] = "A"
-                                        onSaveSheet(activeSheet.copy(records = updated))
-                                    },
-                                )
-                            }
-                        }
+                            },
+                        )
                     }
                 }
             }
@@ -648,6 +643,71 @@ fun AttendanceTab(
 }
 
 @Composable
+private fun AttendanceStudentRow(
+    index: Int,
+    student: StudentItem,
+    status: String?,
+    onToggle: (String) -> Unit,
+    onNotifyAbsent: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(16.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$index.",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(32.dp),
+            )
+            Text(
+                text = student.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (status == "A") {
+                IconButton(onClick = onNotifyAbsent) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Notify ${student.name}'s parent",
+                        tint = MaterialTheme.extColors.redText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            StatusToggleButton(
+                label = "P",
+                selected = status == "P",
+                selectedBg = MaterialTheme.extColors.greenBg,
+                selectedText = MaterialTheme.extColors.greenText,
+                onClick = { onToggle("P") },
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            StatusToggleButton(
+                label = "A",
+                selected = status == "A",
+                selectedBg = MaterialTheme.extColors.redBg,
+                selectedText = MaterialTheme.extColors.redText,
+                onClick = { onToggle("A") },
+            )
+        }
+    }
+}
+
+@Composable
 private fun StatusToggleButton(
     label: String,
     selected: Boolean,
@@ -655,15 +715,40 @@ private fun StatusToggleButton(
     selectedText: Color,
     onClick: () -> Unit,
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) selectedBg else MaterialTheme.colorScheme.surfaceVariant,
+        animationSpec = tween(durationMillis = 160),
+        label = "att_btn_bg",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) selectedText else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 160),
+        label = "att_btn_fg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) selectedText else MaterialTheme.extColors.cardBorder,
+        animationSpec = tween(durationMillis = 160),
+        label = "att_btn_border",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.04f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "att_btn_scale",
+    )
+
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) selectedBg else MaterialTheme.colorScheme.surfaceVariant,
+        color = bgColor,
         onClick = onClick,
         modifier = Modifier
             .size(48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) selectedText else MaterialTheme.extColors.cardBorder,
+                color = borderColor,
                 shape = RoundedCornerShape(12.dp),
             ),
     ) {
@@ -672,7 +757,7 @@ private fun StatusToggleButton(
                 text = label,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (selected) selectedText else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = textColor,
             )
         }
     }

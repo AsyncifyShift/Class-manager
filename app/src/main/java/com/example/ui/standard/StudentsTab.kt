@@ -1,5 +1,6 @@
 package com.example.ui.standard
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -94,6 +95,18 @@ fun StudentsTab(
 
     val subjectMap by remember(subjects) { derivedStateOf { subjects.associateBy { it.id } } }
 
+    val subjectCounts by remember(students, subjects) {
+        derivedStateOf {
+            val counts = HashMap<String, Int>(subjects.size)
+            for (stu in students) {
+                for (subId in stu.subjectIds) {
+                    counts[subId] = (counts[subId] ?: 0) + 1
+                }
+            }
+            counts
+        }
+    }
+
     val filteredStudents by remember(students, searchQuery, filterSubjectId) {
         derivedStateOf {
             val q = searchQuery.trim()
@@ -114,7 +127,7 @@ fun StudentsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(key = "controls") {
+        item(key = "controls", contentType = "controls") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -179,7 +192,7 @@ fun StudentsTab(
                         label = { Text("All (${students.size})") },
                     )
                     subjects.forEach { subject ->
-                        val count = students.count { subject.id in it.subjectIds }
+                        val count = subjectCounts[subject.id] ?: 0
                         FilterChip(
                             selected = filterSubjectId == subject.id,
                             onClick = {
@@ -203,7 +216,7 @@ fun StudentsTab(
         }
 
         if (filteredStudents.isEmpty()) {
-            item(key = "empty_students") {
+            item(key = "empty_students", contentType = "empty") {
                 EmptyStateCard(
                     icon = Icons.Rounded.Groups,
                     title = if (students.isEmpty()) "No students added yet" else "No matching students",
@@ -217,137 +230,19 @@ fun StudentsTab(
                 )
             }
         } else {
-            itemsIndexed(filteredStudents, key = { _, s -> s.id }) { idx, student ->
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(18.dp)),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "${idx + 1}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = student.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (student.parentPhone.isNotBlank() || student.feeStatus != FeeStatus.NOT_SET) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        if (student.parentPhone.isNotBlank()) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Phone,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(12.dp),
-                                                )
-                                                Text(
-                                                    text = student.parentPhone,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                        }
-                                        if (student.feeStatus != FeeStatus.NOT_SET) {
-                                            val feeColor = when (student.feeStatus) {
-                                                FeeStatus.PAID -> MaterialTheme.extColors.greenText
-                                                FeeStatus.PARTIAL -> MaterialTheme.extColors.yellowText
-                                                FeeStatus.UNPAID -> MaterialTheme.extColors.redText
-                                                FeeStatus.NOT_SET -> MaterialTheme.extColors.grayText
-                                            }
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.AccountBalanceWallet,
-                                                    contentDescription = null,
-                                                    tint = feeColor,
-                                                    modifier = Modifier.size(12.dp),
-                                                )
-                                                Text(
-                                                    text = if (student.pendingFees > 0.0) {
-                                                        "Due ${formatFeeAmount(student.pendingFees)}"
-                                                    } else {
-                                                        "Paid"
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = feeColor,
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            IconButton(onClick = { editingStudent = student }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Edit ${student.name}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            IconButton(onClick = { deletingStudent = student }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Remove ${student.name}",
-                                    tint = MaterialTheme.extColors.redText,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-
-                        if (student.subjectIds.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                student.subjectIds.mapNotNull { subjectMap[it] }.forEach { sub ->
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                    ) {
-                                        Text(
-                                            text = sub.name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            itemsIndexed(
+                items = filteredStudents,
+                key = { _, s -> s.id },
+                contentType = { _, _ -> "student_card" },
+            ) { idx, student ->
+                StudentRowCard(
+                    index = idx + 1,
+                    student = student,
+                    subjectMap = subjectMap,
+                    onEdit = { editingStudent = student },
+                    onDelete = { deletingStudent = student },
+                    modifier = Modifier.animateItem(fadeInSpec = tween(160), fadeOutSpec = tween(130)),
+                )
             }
         }
     }
@@ -423,6 +318,151 @@ fun StudentsTab(
             onDeleteSubject = onDeleteSubject,
             onDismiss = { showSubjectsDialog = false },
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StudentRowCard(
+    index: Int,
+    student: StudentItem,
+    subjectMap: Map<String, SubjectItem>,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val resolvedSubjects = remember(student.subjectIds, subjectMap) {
+        student.subjectIds.mapNotNull { subjectMap[it] }
+    }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(18.dp)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "$index",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = student.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (student.parentPhone.isNotBlank() || student.feeStatus != FeeStatus.NOT_SET) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (student.parentPhone.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Phone,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = student.parentPhone,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            if (student.feeStatus != FeeStatus.NOT_SET) {
+                                val feeColor = when (student.feeStatus) {
+                                    FeeStatus.PAID -> MaterialTheme.extColors.greenText
+                                    FeeStatus.PARTIAL -> MaterialTheme.extColors.yellowText
+                                    FeeStatus.UNPAID -> MaterialTheme.extColors.redText
+                                    FeeStatus.NOT_SET -> MaterialTheme.extColors.grayText
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = feeColor,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = if (student.pendingFees > 0.0) {
+                                            "Due ${formatFeeAmount(student.pendingFees)}"
+                                        } else {
+                                            "Paid"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = feeColor,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Edit ${student.name}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Remove ${student.name}",
+                        tint = MaterialTheme.extColors.redText,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            if (resolvedSubjects.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    resolvedSubjects.forEach { sub ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Text(
+                                text = sub.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
