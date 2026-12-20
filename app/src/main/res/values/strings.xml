@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Educate Academy</string>
+    <string name="allowed_owner_email" translatable="false">xdshorts46@gmail.com</string>
 </resources>

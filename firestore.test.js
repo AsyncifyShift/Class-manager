@@ -42,12 +42,28 @@ beforeEach(async () => {
   if (testEnv) await testEnv.clearFirestore();
 });
 
-test("Unauthenticated users cannot read or write any teacher or parent data", async () => {
+const OWNER_EMAIL = "xdshorts46@gmail.com";
+
+function ownerContext() {
+  return testEnv.authenticatedContext(ALICE_UID, {
+    email: OWNER_EMAIL,
+    email_verified: true,
+  });
+}
+
+function nonOwnerContext(uid = BOB_UID, email = "other@example.com") {
+  return testEnv.authenticatedContext(uid, {
+    email,
+    email_verified: true,
+  });
+}
+
+test("Unauthenticated users cannot read private data, list parentReports, or write anything", async () => {
   const unauth = testEnv.unauthenticatedContext().firestore();
   const ts = new Date(Date.now() - 1000);
   await assertFails(unauth.collection("users").doc(ALICE_UID).collection("students").get());
-  await assertFails(unauth.collection("parentReports").doc(SAMPLE_KEY).get());
   await assertFails(unauth.collection("parentReports").get());
+  await assertFails(unauth.collection("parentReports").doc("SC12-001").get());
   await assertFails(
     unauth.collection("users").doc(ALICE_UID).collection("standards").doc("std_1").set({
       userId: ALICE_UID,
@@ -58,10 +74,27 @@ test("Unauthenticated users cannot read or write any teacher or parent data", as
       updatedAt: ts,
     })
   );
+  await assertFails(
+    unauth.collection("parentReports").doc(SAMPLE_KEY).set({
+      ownerId: ALICE_UID,
+      customId: "SC12-001",
+      studentName: "Tampered",
+      standardName: "Science 12th",
+      schoolName: "Educate Academy",
+      totalFees: 0,
+      paidFees: 0,
+      feeDueDate: "",
+      teacherRemarks: "",
+      attendanceEntries: [],
+      testEntries: [],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 });
 
-test("Owner can manage private profile and students including parentPin and teacherRemarks", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+test("Only verified owner email can manage private profile and students", async () => {
+  const alice = ownerContext().firestore();
   const created = new Date(Date.now() - 10000);
   const updated = new Date(Date.now() - 1000);
 
@@ -128,20 +161,38 @@ test("Owner can manage private profile and students including parentPin and teac
     })
   );
 
-  // Reject cross-user read and write
-  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  // Reject unverified owner email even with same email string
+  const unverifiedOwner = testEnv.authenticatedContext(ALICE_UID, {
+    email: OWNER_EMAIL,
+    email_verified: false,
+  }).firestore();
+  await assertFails(unverifiedOwner.collection("users").doc(ALICE_UID).collection("students").get());
+
+  // Reject non-owner Google account even writing under their own UID
+  const bob = nonOwnerContext().firestore();
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("students").get());
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").get());
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").update({
     name: "Hijacked",
     updatedAt: updated,
   }));
+  await assertFails(
+    bob.collection("users").doc(BOB_UID).collection("standards").doc("std_b").set({
+      userId: BOB_UID,
+      name: "Unauthorized Class",
+      createdAtMillis: 1000,
+      updatedAtMillis: 1000,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
 });
 
-test("Parent report enforces SHA-256 accessKey, blocks listing, and rejects PII/PIN fields", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const parent = testEnv.authenticatedContext(PARENT_UID).firestore();
-  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+test("Parent report allows single-doc SHA-256 get without sign-in, blocks listing, and restricts writes to verified owner", async () => {
+  const alice = ownerContext().firestore();
+  const unauthParent = testEnv.unauthenticatedContext().firestore();
+  const otherSignedIn = nonOwnerContext(PARENT_UID, "parent@example.com").firestore();
+  const bob = nonOwnerContext().firestore();
   const created = new Date(Date.now() - 10000);
   const updated = new Date(Date.now() - 1000);
 
@@ -163,15 +214,17 @@ test("Parent report enforces SHA-256 accessKey, blocks listing, and rejects PII/
     })
   );
 
-  // Parent can fetch exact SHA-256 accessKey report
-  await assertSucceeds(parent.collection("parentReports").doc(SAMPLE_KEY).get());
+  // Parent without Google Sign-In can fetch exact SHA-256 accessKey report
+  await assertSucceeds(unauthParent.collection("parentReports").doc(SAMPLE_KEY).get());
   // Reject non-hashed plain customId lookup
-  await assertFails(parent.collection("parentReports").doc("SC12-001").get());
+  await assertFails(unauthParent.collection("parentReports").doc("SC12-001").get());
   // Nobody can list/scrape all student reports
-  await assertFails(parent.collection("parentReports").get());
+  await assertFails(unauthParent.collection("parentReports").get());
+  await assertFails(otherSignedIn.collection("parentReports").get());
   await assertFails(alice.collection("parentReports").get());
-  // Parent or other teacher cannot edit or delete
-  await assertFails(parent.collection("parentReports").doc(SAMPLE_KEY).update({ paidFees: 5000, updatedAt: updated }));
+  // Parent or non-owner teacher cannot edit or delete
+  await assertFails(unauthParent.collection("parentReports").doc(SAMPLE_KEY).update({ paidFees: 5000, updatedAt: updated }));
+  await assertFails(otherSignedIn.collection("parentReports").doc(SAMPLE_KEY).update({ paidFees: 5000, updatedAt: updated }));
   await assertFails(bob.collection("parentReports").doc(SAMPLE_KEY).delete());
   // Reject phone PII or plaintext PIN in parentReports
   await assertFails(

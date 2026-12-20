@@ -544,9 +544,9 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (hasOwnerPin) {
-                            "A 4–6 digit PIN is required to open Owner Mode. Parents can still log in with their child's Student ID."
+                            "Secondary PIN lock is saved. Owner Mode always requires the verified Educate Academy owner Google account."
                         } else {
-                            "Optional: lock Owner Mode with a 4–6 digit PIN so parents using this device stay in the read-only Parent Portal."
+                            "Owner Mode is already locked to the verified Educate Academy owner Google account."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

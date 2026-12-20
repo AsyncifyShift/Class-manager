@@ -150,9 +150,6 @@ class FirestoreSyncManager(
             null
         }
 
-    private fun requireUid(): String =
-        currentUid() ?: throw IllegalStateException("Please sign in with Google to sync data.")
-
     private fun userRoot(uid: String) = db.collection("users").document(uid)
 
     // ---- One-Time Safe Cloud Bootstrap & Local→Cloud Migration ----
@@ -792,7 +789,6 @@ class FirestoreSyncManager(
         if (normId.isBlank() || accessKey.isBlank()) return Result.success(null)
         val path = "parentReports/$accessKey"
         return try {
-            requireUid()
             val snap = db.collection("parentReports").document(accessKey).get().await()
             Result.success(snap.toCloudParentReport(normId))
         } catch (e: CancellationException) {

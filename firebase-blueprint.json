@@ -150,7 +150,7 @@
     },
     "/parentReports/{accessKey}": {
       "schema": { "$ref": "#/entities/ParentReport" },
-      "description": "Non-PII, non-listable single-student report keyed by SHA-256('CUSTOM_ID:PIN') for real-time Parent Portal lookup."
+      "description": "Non-PII, non-listable single-student report keyed by SHA-256('CUSTOM_ID:PIN') for real-time passwordless Parent Portal get lookup. Writes/deletes require the verified single owner account (xdshorts46@gmail.com)."
     }
   }
 }

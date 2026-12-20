@@ -16,6 +16,17 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Single authorized Educate Academy owner account (verified email required)
+    function isVerifiedOwner() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'xdshorts46@gmail.com';
+    }
+
+    function isAuthorizedOwner(userId) {
+      return isOwner(userId) && isVerifiedOwner();
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -134,131 +145,133 @@ service cloud.firestore {
     // ---- Private Teacher Subcollections (100% owner-isolated) ----
 
     match /users/{userId} {
-      allow get: if isOwner(userId);
+      allow get: if isAuthorizedOwner(userId);
       allow list, create, update, delete: if false;
 
       match /profile/{docId} {
-        allow list: if isOwner(userId);
-        allow get: if isOwner(userId) && isValidId(docId);
-        allow create: if isOwner(userId) &&
+        allow list: if isAuthorizedOwner(userId);
+        allow get: if isAuthorizedOwner(userId) && isValidId(docId);
+        allow create: if isAuthorizedOwner(userId) &&
           docId == 'main' &&
           incoming().keys().hasAll(['userId', 'displayName', 'schoolName', 'themeMode', 'starterSeeded', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'displayName', 'schoolName', 'themeMode', 'starterSeeded', 'createdAt', 'updatedAt']) &&
           isValidProfile(incoming(), userId);
-        allow update: if isOwner(userId) &&
+        allow update: if isAuthorizedOwner(userId) &&
           docId == 'main' &&
           isValidProfile(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolName', 'themeMode', 'starterSeeded', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(docId);
+        allow delete: if isAuthorizedOwner(userId) && isValidId(docId);
       }
 
       match /standards/{standardId} {
-        allow list: if isOwner(userId);
-        allow get: if isOwner(userId) && isValidId(standardId);
-        allow create: if isOwner(userId) &&
+        allow list: if isAuthorizedOwner(userId);
+        allow get: if isAuthorizedOwner(userId) && isValidId(standardId);
+        allow create: if isAuthorizedOwner(userId) &&
           isValidId(standardId) &&
           incoming().keys().hasAll(['userId', 'name', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'name', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
           isValidStandard(incoming(), userId);
-        allow update: if isOwner(userId) &&
+        allow update: if isAuthorizedOwner(userId) &&
           isValidId(standardId) &&
           isValidStandard(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'createdAtMillis', 'updatedAtMillis', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(standardId);
+        allow delete: if isAuthorizedOwner(userId) && isValidId(standardId);
       }
 
       match /subjects/{subjectId} {
-        allow list: if isOwner(userId);
-        allow get: if isOwner(userId) && isValidId(subjectId);
-        allow create: if isOwner(userId) &&
+        allow list: if isAuthorizedOwner(userId);
+        allow get: if isAuthorizedOwner(userId) && isValidId(subjectId);
+        allow create: if isAuthorizedOwner(userId) &&
           isValidId(subjectId) &&
           incoming().keys().hasAll(['userId', 'standardId', 'name', 'maxMarks', 'sortOrder', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'standardId', 'name', 'maxMarks', 'sortOrder', 'createdAt', 'updatedAt']) &&
           isValidSubject(incoming(), userId);
-        allow update: if isOwner(userId) &&
+        allow update: if isAuthorizedOwner(userId) &&
           isValidId(subjectId) &&
           isValidSubject(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'name', 'maxMarks', 'sortOrder', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(subjectId);
+        allow delete: if isAuthorizedOwner(userId) && isValidId(subjectId);
       }
 
       match /students/{studentId} {
-        allow list: if isOwner(userId);
-        allow get: if isOwner(userId) && isValidId(studentId);
-        allow create: if isOwner(userId) &&
+        allow list: if isAuthorizedOwner(userId);
+        allow get: if isAuthorizedOwner(userId) && isValidId(studentId);
+        allow create: if isAuthorizedOwner(userId) &&
           isValidId(studentId) &&
           incoming().keys().hasAll(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'parentPin', 'teacherRemarks', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'parentPin', 'teacherRemarks', 'createdAt', 'updatedAt']) &&
           isValidStudent(incoming(), userId);
-        allow update: if isOwner(userId) &&
+        allow update: if isAuthorizedOwner(userId) &&
           isValidId(studentId) &&
           isValidStudent(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'parentPin', 'teacherRemarks', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(studentId);
+        allow delete: if isAuthorizedOwner(userId) && isValidId(studentId);
       }
 
       match /attendance/{sheetId} {
-        allow list: if isOwner(userId);
-        allow get: if isOwner(userId) && isValidId(sheetId);
-        allow create: if isOwner(userId) &&
+        allow list: if isAuthorizedOwner(userId);
+        allow get: if isAuthorizedOwner(userId) && isValidId(sheetId);
+        allow create: if isAuthorizedOwner(userId) &&
           isValidId(sheetId) &&
           incoming().keys().hasAll(['userId', 'standardId', 'title', 'subjectName', 'date', 'records', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'standardId', 'title', 'subjectName', 'date', 'records', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
           isValidAttendance(incoming(), userId);
-        allow update: if isOwner(userId) &&
+        allow update: if isAuthorizedOwner(userId) &&
           isValidId(sheetId) &&
           isValidAttendance(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'title', 'subjectName', 'date', 'records', 'updatedAtMillis', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(sheetId);
+        allow delete: if isAuthorizedOwner(userId) && isValidId(sheetId);
       }
 
       match /tests/{testId} {
-        allow list: if isOwner(userId);
-        allow get: if isOwner(userId) && isValidId(testId);
-        allow create: if isOwner(userId) &&
+        allow list: if isAuthorizedOwner(userId);
+        allow get: if isAuthorizedOwner(userId) && isValidId(testId);
+        allow create: if isAuthorizedOwner(userId) &&
           isValidId(testId) &&
           incoming().keys().hasAll(['userId', 'standardId', 'className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'standardId', 'className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
           isValidTest(incoming(), userId);
-        allow update: if isOwner(userId) &&
+        allow update: if isAuthorizedOwner(userId) &&
           isValidId(testId) &&
           isValidTest(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'updatedAtMillis', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(testId);
+        allow delete: if isAuthorizedOwner(userId) && isValidId(testId);
       }
     }
 
     // ---- Non-PII Read-Only Parent Reports (SHA-256('CUSTOM_ID:PIN') doc key; NO listing) ----
+    // Single-document `get` is permitted only with the exact unguessable 64-char SHA-256 key so
+    // parents never need to sign in with Google or anonymous auth. Writes/deletes require the verified owner.
 
     match /parentReports/{accessKey} {
       allow list: if false;
-      allow get: if isSignedIn() && isValidAccessKey(accessKey);
-      allow create: if isSignedIn() &&
+      allow get: if isValidAccessKey(accessKey);
+      allow create: if isVerifiedOwner() &&
         isValidAccessKey(accessKey) &&
         incoming().ownerId == request.auth.uid &&
         incoming().keys().hasAll(['ownerId', 'customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'teacherRemarks', 'attendanceEntries', 'testEntries', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['ownerId', 'customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'teacherRemarks', 'attendanceEntries', 'testEntries', 'createdAt', 'updatedAt']) &&
         isValidParentReport(incoming());
-      allow update: if isSignedIn() &&
+      allow update: if isVerifiedOwner() &&
         isValidAccessKey(accessKey) &&
         isValidParentReport(incoming()) &&
         existing().ownerId == request.auth.uid &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'teacherRemarks', 'attendanceEntries', 'testEntries', 'updatedAt']);
-      allow delete: if isSignedIn() &&
+      allow delete: if isVerifiedOwner() &&
         isValidAccessKey(accessKey) &&
         existing().ownerId == request.auth.uid;
     }

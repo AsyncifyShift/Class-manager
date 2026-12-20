@@ -37,7 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.attemptAutoSignIn
+import com.example.auth.OwnerConfig
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutGoogle
 import com.example.data.ClassRepository
@@ -49,7 +49,8 @@ import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
 import com.example.data.UserRole
 import com.example.data.normalizeCustomId
-import com.example.ui.auth.RoleLoginScreen
+import com.example.ui.auth.ParentLoginScreen
+import com.example.ui.auth.TeacherLoginScreen
 import com.example.ui.fees.StandardFeesScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.parent.ParentPortalScreen
@@ -66,7 +67,8 @@ import kotlinx.coroutines.launch
 
 private sealed interface AppScreen {
     data object Splash : AppScreen
-    data object Login : AppScreen
+    data object ParentLogin : AppScreen
+    data object TeacherLogin : AppScreen
     data class ParentPortal(val studentId: String) : AppScreen
     data class CloudParentPortal(val customId: String) : AppScreen
     data object Home : AppScreen
@@ -77,7 +79,8 @@ private sealed interface AppScreen {
     val depth: Int
         get() = when (this) {
             Splash -> 0
-            Login -> 1
+            ParentLogin -> 1
+            TeacherLogin -> 2
             is ParentPortal, is CloudParentPortal, Home -> 2
             FeesOverview, Profile -> 3
             is StandardDetail -> 4
@@ -136,8 +139,6 @@ private fun EducateAcademyApp(
     val snapshot by vm.dataState.collectAsStateWithLifecycle()
     val selectedStandardId by vm.selectedStandardId.collectAsStateWithLifecycle()
     val hasOwnerPin by vm.hasOwnerPin.collectAsStateWithLifecycle(initialValue = false)
-    val savedRole by vm.savedRole.collectAsStateWithLifecycle(initialValue = UserRole.OWNER)
-    val savedParentStudentId by vm.savedParentStudentId.collectAsStateWithLifecycle(initialValue = null)
 
     val cloudUserEmail by vm.cloudUserEmail.collectAsStateWithLifecycle()
     val cloudSynced by vm.cloudSynced.collectAsStateWithLifecycle()
@@ -147,8 +148,10 @@ private fun EducateAcademyApp(
 
     var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
     var isGoogleSigningIn by remember { mutableStateOf(false) }
+    var teacherAccessDeniedError by remember { mutableStateOf<String?>(null) }
 
     var showSplash by remember { mutableStateOf(true) }
+    var showTeacherLogin by remember { mutableStateOf(false) }
     var activeSessionRole by remember { mutableStateOf<UserRole?>(null) }
     var activeParentStudentId by remember { mutableStateOf<String?>(null) }
     var activeParentCreds by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -161,6 +164,10 @@ private fun EducateAcademyApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    val isVerifiedOwner = remember(currentUser, context) {
+        OwnerConfig.isVerifiedOwner(currentUser, context)
+    }
+
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
@@ -171,19 +178,10 @@ private fun EducateAcademyApp(
         }
     }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = { user -> currentUser = user },
-            onUnauthenticated = { /* stay in on-device mode until user taps Google Sign-In */ },
-        )
-    }
-
-    LaunchedEffect(currentUser?.uid) {
+    // Only attach private Firestore owner sync when the signed-in account is the verified owner.
+    LaunchedEffect(currentUser?.uid, isVerifiedOwner) {
         val user = currentUser
-        if (user != null) {
+        if (user != null && isVerifiedOwner) {
             vm.attachCloudUser(
                 uid = user.uid,
                 email = user.email,
@@ -191,6 +189,12 @@ private fun EducateAcademyApp(
             )
         } else {
             vm.detachCloudUser()
+            if (activeSessionRole == UserRole.OWNER) {
+                activeSessionRole = null
+                showProfile = false
+                showFeesOverview = false
+                vm.openStandard(null)
+            }
         }
     }
 
@@ -200,10 +204,9 @@ private fun EducateAcademyApp(
         }
     }
 
-    // Real-time Firestore listener for active Parent Portal session
-    LaunchedEffect(activeParentCreds, currentUser?.uid) {
+    // Real-time Firestore listener for active Parent Portal session (no Google Sign-In required).
+    LaunchedEffect(activeParentCreds) {
         val creds = activeParentCreds ?: return@LaunchedEffect
-        if (currentUser == null) return@LaunchedEffect
         vm.observeCloudParentReport(creds.first, creds.second).collect { event ->
             when (event) {
                 is ParentReportStreamEvent.Loaded -> {
@@ -220,23 +223,61 @@ private fun EducateAcademyApp(
         }
     }
 
-    fun triggerGoogleSignIn() {
+    fun exitOwnerToParentLogin(showSignedOutMsg: Boolean = false) {
+        vm.openStandard(null)
+        showProfile = false
+        showFeesOverview = false
+        showTeacherLogin = false
+        activeSessionRole = null
+        teacherAccessDeniedError = null
+        signOutGoogle(credentialManager, scope) {
+            currentUser = null
+            vm.detachCloudUser()
+            if (showSignedOutMsg) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Signed out of Teacher account")
+                }
+            }
+        }
+    }
+
+    fun triggerOwnerGoogleSignIn() {
         if (isGoogleSigningIn) return
         isGoogleSigningIn = true
+        teacherAccessDeniedError = null
         onGoogleSignInClicked(
             context = context,
             credentialManager = credentialManager,
             scope = scope,
             onAuthSuccess = { user ->
                 isGoogleSigningIn = false
-                currentUser = user
-                scope.launch {
-                    snackbarHostState.showSnackbar("Signed in as ${user.email ?: "Google account"}")
+                if (OwnerConfig.isVerifiedOwner(user, context)) {
+                    currentUser = user
+                    teacherAccessDeniedError = null
+                    showTeacherLogin = false
+                    activeParentStudentId = null
+                    activeParentCreds = null
+                    activeCloudParentReport = null
+                    parentLiveStatusMessage = null
+                    activeSessionRole = UserRole.OWNER
+                    vm.saveSession(UserRole.OWNER, null)
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Welcome back, ${user.email ?: "Owner"}")
+                    }
+                } else {
+                    // Reject any Google account that is not the verified Educate Academy owner.
+                    val rejectedEmail = user.email.orEmpty().ifBlank { "This account" }
+                    teacherAccessDeniedError = "Access denied: $rejectedEmail is not authorized as the Educate Academy owner account."
+                    vm.detachCloudUser()
+                    activeSessionRole = null
+                    signOutGoogle(credentialManager, scope) {
+                        currentUser = null
+                    }
                 }
             },
             onAuthError = { msg ->
                 isGoogleSigningIn = false
-                scope.launch { snackbarHostState.showSnackbar(msg) }
+                teacherAccessDeniedError = msg
             },
             onAuthCancelled = {
                 isGoogleSigningIn = false
@@ -256,21 +297,24 @@ private fun EducateAcademyApp(
         activeParentStudentId?.let { id -> snapshot.students.firstOrNull { it.id == id } }
     }
 
+    // Strict route guard: Owner screens can ONLY render when isVerifiedOwner == true.
     val currentScreen: AppScreen = when {
         showSplash -> AppScreen.Splash
         activeSessionRole == UserRole.PARENT && activeCloudParentReport != null ->
             AppScreen.CloudParentPortal(activeCloudParentReport!!.customId)
         activeSessionRole == UserRole.PARENT && activeParentStudent != null ->
             AppScreen.ParentPortal(activeParentStudent.id)
-        activeSessionRole == UserRole.OWNER && showProfile -> AppScreen.Profile
-        activeSessionRole == UserRole.OWNER && activeStandard != null -> AppScreen.StandardDetail(activeStandard.id)
-        activeSessionRole == UserRole.OWNER && showFeesOverview -> AppScreen.FeesOverview
-        activeSessionRole == UserRole.OWNER -> AppScreen.Home
-        else -> AppScreen.Login
+        isVerifiedOwner && activeSessionRole == UserRole.OWNER && showProfile -> AppScreen.Profile
+        isVerifiedOwner && activeSessionRole == UserRole.OWNER && activeStandard != null ->
+            AppScreen.StandardDetail(activeStandard.id)
+        isVerifiedOwner && activeSessionRole == UserRole.OWNER && showFeesOverview -> AppScreen.FeesOverview
+        isVerifiedOwner && activeSessionRole == UserRole.OWNER -> AppScreen.Home
+        showTeacherLogin -> AppScreen.TeacherLogin
+        else -> AppScreen.ParentLogin
     }
 
     val effectiveSchoolName = snapshot.profile?.schoolName?.ifBlank { DEFAULT_CLASS_NAME } ?: DEFAULT_CLASS_NAME
-    val isCloudSignedIn = currentUser != null
+    val isCloudSignedIn = isVerifiedOwner
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -307,47 +351,23 @@ private fun EducateAcademyApp(
                         OpeningSplashScreen(
                             isDataReady = snapshot.isLoaded,
                             onFinished = {
-                                if (savedRole == UserRole.PARENT && !savedParentStudentId.isNullOrBlank()) {
-                                    val stillExists = snapshot.students.any { it.id == savedParentStudentId }
-                                    if (stillExists) {
-                                        activeSessionRole = UserRole.PARENT
-                                        activeParentStudentId = savedParentStudentId
-                                    } else {
-                                        vm.saveSession(UserRole.OWNER, null)
-                                    }
-                                }
+                                // Always open directly to the Parent Portal login screen (Student ID + PIN only).
                                 showSplash = false
                             },
                         )
                     }
 
-                    AppScreen.Login -> {
-                        RoleLoginScreen(
-                            teacherName = snapshot.profile?.displayName?.ifBlank { "Teacher" } ?: "Teacher",
+                    AppScreen.ParentLogin -> {
+                        ParentLoginScreen(
                             schoolName = effectiveSchoolName,
-                            studentCount = snapshot.students.size,
-                            hasOwnerPin = hasOwnerPin,
-                            cloudUserEmail = cloudUserEmail ?: currentUser?.email,
-                            isCloudSignedIn = isCloudSignedIn,
-                            isGoogleSigningIn = isGoogleSigningIn,
                             currentThemeMode = themeMode,
                             isDarkNow = isDarkNow,
                             onToggleTheme = {
                                 val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
                                 vm.setThemeMode(next)
                             },
-                            onGoogleSignIn = { triggerGoogleSignIn() },
-                            onVerifyOwnerPin = { vm.verifyOwnerPin(it) },
                             onFindStudentByCustomIdAndPin = { id, pin -> vm.findStudentByCustomIdAndPin(id, pin) },
                             onFetchCloudParentReport = { id, pin -> vm.fetchCloudParentReport(id, pin) },
-                            onOwnerLoginSuccess = {
-                                vm.saveSession(UserRole.OWNER, null)
-                                activeParentStudentId = null
-                                activeParentCreds = null
-                                activeCloudParentReport = null
-                                parentLiveStatusMessage = null
-                                activeSessionRole = UserRole.OWNER
-                            },
                             onParentLoginSuccess = { student ->
                                 vm.openStandard(null)
                                 showProfile = false
@@ -355,7 +375,6 @@ private fun EducateAcademyApp(
                                 activeParentCreds = null
                                 activeCloudParentReport = null
                                 parentLiveStatusMessage = null
-                                vm.saveSession(UserRole.PARENT, student.id)
                                 activeParentStudentId = student.id
                                 activeSessionRole = UserRole.PARENT
                             },
@@ -368,6 +387,38 @@ private fun EducateAcademyApp(
                                 activeCloudParentReport = report
                                 activeParentCreds = normId to cleanPin
                                 activeSessionRole = UserRole.PARENT
+                            },
+                            onOpenTeacherLogin = {
+                                teacherAccessDeniedError = null
+                                if (isVerifiedOwner) {
+                                    activeParentStudentId = null
+                                    activeParentCreds = null
+                                    activeCloudParentReport = null
+                                    parentLiveStatusMessage = null
+                                    showTeacherLogin = false
+                                    activeSessionRole = UserRole.OWNER
+                                } else {
+                                    showTeacherLogin = true
+                                }
+                            },
+                        )
+                    }
+
+                    AppScreen.TeacherLogin -> {
+                        TeacherLoginScreen(
+                            schoolName = effectiveSchoolName,
+                            isGoogleSigningIn = isGoogleSigningIn,
+                            accessDeniedError = teacherAccessDeniedError,
+                            currentThemeMode = themeMode,
+                            isDarkNow = isDarkNow,
+                            onToggleTheme = {
+                                val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
+                                vm.setThemeMode(next)
+                            },
+                            onGoogleSignIn = { triggerOwnerGoogleSignIn() },
+                            onBack = {
+                                teacherAccessDeniedError = null
+                                showTeacherLogin = false
                             },
                         )
                     }
@@ -385,7 +436,6 @@ private fun EducateAcademyApp(
                                     vm.setThemeMode(next)
                                 },
                                 onLogout = {
-                                    vm.saveSession(UserRole.OWNER, null)
                                     activeParentCreds = null
                                     activeCloudParentReport = null
                                     parentLiveStatusMessage = null
@@ -426,7 +476,6 @@ private fun EducateAcademyApp(
                                     vm.setThemeMode(next)
                                 },
                                 onLogout = {
-                                    vm.saveSession(UserRole.OWNER, null)
                                     activeParentStudentId = null
                                     activeCloudParentReport = null
                                     activeSessionRole = null
@@ -436,44 +485,38 @@ private fun EducateAcademyApp(
                     }
 
                     AppScreen.Profile -> {
-                        ProfileScreen(
-                            snapshot = snapshot,
-                            themeMode = themeMode,
-                            hasOwnerPin = hasOwnerPin,
-                            cloudUserEmail = cloudUserEmail ?: currentUser?.email,
-                            isCloudSignedIn = isCloudSignedIn,
-                            cloudSynced = cloudSynced,
-                            isMigrating = isMigrating,
-                            isGoogleSigningIn = isGoogleSigningIn,
-                            syncError = syncError,
-                            lastMigrationSummary = lastMigrationSummary,
-                            onGoogleSignIn = { triggerGoogleSignIn() },
-                            onSyncAllNow = { vm.syncAllNow() },
-                            onMigrateLocalToCloud = { vm.migrateLocalDataToCloud() },
-                            onSignOutGoogle = {
-                                signOutGoogle(credentialManager, scope) {
-                                    currentUser = null
-                                    vm.detachCloudUser()
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Signed out of Google Cloud")
-                                    }
-                                }
-                            },
-                            onBack = { showProfile = false },
-                            onSaveProfile = { name, school, mode -> vm.updateProfile(name, school, mode) },
-                            onSetTheme = { vm.setThemeMode(it) },
-                            onVerifyOwnerPin = { vm.verifyOwnerPin(it) },
-                            onSetOwnerPin = { pin, done -> vm.setOwnerPin(pin, done) },
-                            onBuildBackupJson = { standardId -> vm.buildBackupJson(standardId) },
-                            onImportBackupJson = { vm.importBackupJson(it) },
-                            onEraseAllData = { vm.eraseAllLocalData() },
-                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                        )
+                        if (isVerifiedOwner) {
+                            ProfileScreen(
+                                snapshot = snapshot,
+                                themeMode = themeMode,
+                                hasOwnerPin = hasOwnerPin,
+                                cloudUserEmail = cloudUserEmail ?: currentUser?.email,
+                                isCloudSignedIn = isCloudSignedIn,
+                                cloudSynced = cloudSynced,
+                                isMigrating = isMigrating,
+                                isGoogleSigningIn = isGoogleSigningIn,
+                                syncError = syncError,
+                                lastMigrationSummary = lastMigrationSummary,
+                                onGoogleSignIn = { triggerOwnerGoogleSignIn() },
+                                onSyncAllNow = { vm.syncAllNow() },
+                                onMigrateLocalToCloud = { vm.migrateLocalDataToCloud() },
+                                onSignOutGoogle = { exitOwnerToParentLogin(showSignedOutMsg = true) },
+                                onBack = { showProfile = false },
+                                onSaveProfile = { name, school, mode -> vm.updateProfile(name, school, mode) },
+                                onSetTheme = { vm.setThemeMode(it) },
+                                onVerifyOwnerPin = { vm.verifyOwnerPin(it) },
+                                onSetOwnerPin = { pin, done -> vm.setOwnerPin(pin, done) },
+                                onBuildBackupJson = { standardId -> vm.buildBackupJson(standardId) },
+                                onImportBackupJson = { vm.importBackupJson(it) },
+                                onEraseAllData = { vm.eraseAllLocalData() },
+                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                            )
+                        }
                     }
 
                     is AppScreen.StandardDetail -> {
                         val std = snapshot.standards.firstOrNull { it.id == screen.standardId }
-                        if (std != null) {
+                        if (isVerifiedOwner && std != null) {
                             val stdId = std.id
                             val stdSubjects = remember(snapshot.subjects, stdId) {
                                 snapshot.subjects.filter { it.standardId == stdId }
@@ -532,56 +575,55 @@ private fun EducateAcademyApp(
                     }
 
                     AppScreen.FeesOverview -> {
-                        StandardFeesScreen(
-                            snapshot = snapshot,
-                            onBack = { showFeesOverview = false },
-                            onOpenStandardFees = { stdId ->
-                                standardInitialTab = 3
-                                vm.openStandard(stdId)
-                            },
-                            onUpdateStudentFees = { stu, phone, total, paid, due ->
-                                vm.updateStudentFees(stu, phone, total, paid, due)
-                            },
-                            onAddFeePayment = { stu, amount, note ->
-                                vm.addStudentFeePayment(stu, amount, note)
-                            },
-                            onBulkSetFees = { stdId, total, due, onlyUnset ->
-                                vm.bulkSetStandardFees(stdId, total, due, onlyUnset)
-                            },
-                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                        )
+                        if (isVerifiedOwner) {
+                            StandardFeesScreen(
+                                snapshot = snapshot,
+                                onBack = { showFeesOverview = false },
+                                onOpenStandardFees = { stdId ->
+                                    standardInitialTab = 3
+                                    vm.openStandard(stdId)
+                                },
+                                onUpdateStudentFees = { stu, phone, total, paid, due ->
+                                    vm.updateStudentFees(stu, phone, total, paid, due)
+                                },
+                                onAddFeePayment = { stu, amount, note ->
+                                    vm.addStudentFeePayment(stu, amount, note)
+                                },
+                                onBulkSetFees = { stdId, total, due, onlyUnset ->
+                                    vm.bulkSetStandardFees(stdId, total, due, onlyUnset)
+                                },
+                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                            )
+                        }
                     }
 
                     AppScreen.Home -> {
-                        HomeScreen(
-                            snapshot = snapshot,
-                            currentThemeMode = themeMode,
-                            isDarkNow = isDarkNow,
-                            isCloudSignedIn = isCloudSignedIn,
-                            cloudSynced = cloudSynced,
-                            isMigrating = isMigrating,
-                            syncError = syncError,
-                            onMigrateLocalToCloud = { vm.migrateLocalDataToCloud() },
-                            onToggleTheme = {
-                                val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
-                                vm.setThemeMode(next)
-                            },
-                            onSwitchAccount = {
-                                vm.openStandard(null)
-                                showProfile = false
-                                showFeesOverview = false
-                                activeSessionRole = null
-                            },
-                            onOpenProfile = { showProfile = true },
-                            onOpenFeesOverview = { showFeesOverview = true },
-                            onOpenStandard = {
-                                standardInitialTab = 0
-                                vm.openStandard(it)
-                            },
-                            onAddStandard = { vm.addStandard(it) },
-                            onRenameStandard = { id, name -> vm.renameStandard(id, name) },
-                            onDeleteStandard = { vm.deleteStandard(it) },
-                        )
+                        if (isVerifiedOwner) {
+                            HomeScreen(
+                                snapshot = snapshot,
+                                currentThemeMode = themeMode,
+                                isDarkNow = isDarkNow,
+                                isCloudSignedIn = isCloudSignedIn,
+                                cloudSynced = cloudSynced,
+                                isMigrating = isMigrating,
+                                syncError = syncError,
+                                onMigrateLocalToCloud = { vm.migrateLocalDataToCloud() },
+                                onToggleTheme = {
+                                    val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
+                                    vm.setThemeMode(next)
+                                },
+                                onSwitchAccount = { exitOwnerToParentLogin(showSignedOutMsg = true) },
+                                onOpenProfile = { showProfile = true },
+                                onOpenFeesOverview = { showFeesOverview = true },
+                                onOpenStandard = {
+                                    standardInitialTab = 0
+                                    vm.openStandard(it)
+                                },
+                                onAddStandard = { vm.addStandard(it) },
+                                onRenameStandard = { id, name -> vm.renameStandard(id, name) },
+                                onDeleteStandard = { vm.deleteStandard(it) },
+                            )
+                        }
                     }
                 }
             }

@@ -1,17 +1,9 @@
 package com.example.ui.auth
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,18 +28,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FamilyRestroom
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -56,10 +48,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +65,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -89,7 +80,6 @@ import com.example.data.CloudParentReport
 import com.example.data.DEFAULT_CLASS_NAME
 import com.example.data.StudentItem
 import com.example.data.ThemeMode
-import com.example.data.UserRole
 import com.example.data.isValidParentPin
 import com.example.data.normalizeCustomId
 import com.example.data.sanitizeParentPin
@@ -99,32 +89,23 @@ import com.example.ui.theme.BrandPurple
 import com.example.ui.theme.extColors
 import kotlinx.coroutines.launch
 
+/**
+ * Default landing screen when the APK opens.
+ * Shows ONLY Child's Student ID + 4–6 digit Access PIN inputs and a subtle footer link for Teacher Login.
+ * Never exposes Google Sign-In, Owner controls, "Continue as Owner", or a list of students.
+ */
 @Composable
-fun RoleLoginScreen(
-    teacherName: String,
+fun ParentLoginScreen(
     schoolName: String,
-    studentCount: Int,
-    hasOwnerPin: Boolean,
-    cloudUserEmail: String?,
-    isCloudSignedIn: Boolean,
-    isGoogleSigningIn: Boolean,
     currentThemeMode: ThemeMode,
     isDarkNow: Boolean,
     onToggleTheme: () -> Unit,
-    onGoogleSignIn: () -> Unit,
-    onVerifyOwnerPin: suspend (String) -> Boolean,
     onFindStudentByCustomIdAndPin: (String, String) -> StudentItem?,
     onFetchCloudParentReport: suspend (String, String) -> Result<CloudParentReport?>,
-    onOwnerLoginSuccess: () -> Unit,
     onParentLoginSuccess: (StudentItem) -> Unit,
     onCloudParentLoginSuccess: (String, String, CloudParentReport) -> Unit,
+    onOpenTeacherLogin: () -> Unit,
 ) {
-    var selectedRole by rememberSaveable { mutableStateOf(UserRole.OWNER) }
-    var ownerPin by remember { mutableStateOf("") }
-    var pinVisible by remember { mutableStateOf(false) }
-    var ownerError by remember { mutableStateOf<String?>(null) }
-    var verifyingPin by remember { mutableStateOf(false) }
-
     var studentIdInput by rememberSaveable { mutableStateOf("") }
     var parentPinInput by rememberSaveable { mutableStateOf("") }
     var parentPinVisible by remember { mutableStateOf(false) }
@@ -133,36 +114,10 @@ fun RoleLoginScreen(
 
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-
     val heroBrush = remember {
         Brush.linearGradient(colors = listOf(BrandBlue, BrandIndigo, BrandPurple))
     }
-
-    fun submitOwner() {
-        focusManager.clearFocus()
-        if (!hasOwnerPin) {
-            ownerError = null
-            onOwnerLoginSuccess()
-            return
-        }
-        if (ownerPin.trim().isEmpty()) {
-            ownerError = "Enter your Owner PIN."
-            return
-        }
-        if (verifyingPin) return
-        verifyingPin = true
-        scope.launch {
-            val ok = onVerifyOwnerPin(ownerPin)
-            verifyingPin = false
-            if (ok) {
-                ownerError = null
-                ownerPin = ""
-                onOwnerLoginSuccess()
-            } else {
-                ownerError = "Incorrect PIN. Please try again."
-            }
-        }
-    }
+    val titleName = schoolName.ifBlank { DEFAULT_CLASS_NAME }
 
     fun submitParent() {
         focusManager.clearFocus()
@@ -173,51 +128,32 @@ fun RoleLoginScreen(
             return
         }
         if (!isValidParentPin(cleanPin)) {
-            parentError = "Enter the 4 to 6 digit Access PIN provided by Educate Academy."
+            parentError = "Enter the 4 to 6 digit Access PIN provided by $titleName."
             return
         }
         if (fetchingReport) return
 
-        // Prefer live cloud lookup when signed in with Google so parents see updates from any device.
-        if (isCloudSignedIn) {
-            fetchingReport = true
-            parentError = null
-            scope.launch {
-                val res = onFetchCloudParentReport(normalized, cleanPin)
-                fetchingReport = false
-                val cloudReport = res.getOrNull()
-                if (cloudReport != null) {
-                    onCloudParentLoginSuccess(normalized, cleanPin, cloudReport)
-                    return@launch
-                }
-                // Fallback to on-device student record if offline or not yet synced (still requires matching PIN!).
-                val localMatch = onFindStudentByCustomIdAndPin(normalized, cleanPin)
-                if (localMatch != null) {
-                    onParentLoginSuccess(localMatch)
-                } else if (res.isFailure) {
-                    parentError = "Offline or unable to reach cloud right now. Check your internet connection and try again."
-                } else {
-                    parentError = "Invalid Student ID or Access PIN. Please verify both with Educate Academy."
-                }
+        fetchingReport = true
+        parentError = null
+        scope.launch {
+            val res = onFetchCloudParentReport(normalized, cleanPin)
+            fetchingReport = false
+            val cloudReport = res.getOrNull()
+            if (cloudReport != null) {
+                onCloudParentLoginSuccess(normalized, cleanPin, cloudReport)
+                return@launch
             }
-            return
-        }
-
-        // Not signed in with Google yet: check local phone database with both ID and PIN.
-        val match = onFindStudentByCustomIdAndPin(normalized, cleanPin)
-        if (match != null) {
-            parentError = null
-            onParentLoginSuccess(match)
-        } else {
-            parentError = if (studentCount == 0) {
-                "Sign in with Google above to load your child's live report from the cloud."
+            // Fallback to local on-device cache only when offline and both ID + PIN match exactly.
+            val localMatch = onFindStudentByCustomIdAndPin(normalized, cleanPin)
+            if (localMatch != null) {
+                onParentLoginSuccess(localMatch)
+            } else if (res.isFailure) {
+                parentError = "Unable to connect right now. Check your internet connection and try again."
             } else {
-                "Invalid Student ID or Access PIN on this device. Sign in with Google for live cloud lookup."
+                parentError = "Invalid Student ID or Access PIN. Please check both with $titleName."
             }
         }
     }
-
-    val titleName = schoolName.ifBlank { DEFAULT_CLASS_NAME }
 
     Column(
         modifier = Modifier
@@ -299,7 +235,7 @@ fun RoleLoginScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Sign in as Owner or Parent",
+                    text = "Parent Portal • Attendance, Marks & Fees",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFE0E7FF),
                     textAlign = TextAlign.Center,
@@ -307,57 +243,16 @@ fun RoleLoginScreen(
             }
         }
 
-        // Login Card
+        // Main Parent Login Form Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 22.dp),
+                .padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Segmented Role Switcher
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(18.dp)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    RoleTabButton(
-                        label = "Owner Login",
-                        icon = Icons.Rounded.AdminPanelSettings,
-                        selected = selectedRole == UserRole.OWNER,
-                        onClick = {
-                            selectedRole = UserRole.OWNER
-                            parentError = null
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("login_tab_owner"),
-                    )
-                    RoleTabButton(
-                        label = "Parent Login",
-                        icon = Icons.Rounded.FamilyRestroom,
-                        selected = selectedRole == UserRole.PARENT,
-                        onClick = {
-                            selectedRole = UserRole.PARENT
-                            ownerError = null
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("login_tab_parent"),
-                    )
-                }
-            }
-
-            // Animated Form Card
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -365,67 +260,135 @@ fun RoleLoginScreen(
                     .fillMaxWidth()
                     .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(24.dp)),
             ) {
-                AnimatedContent(
-                    targetState = selectedRole,
-                    transitionSpec = {
-                        val forward = targetState == UserRole.PARENT
-                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { if (forward) it / 5 else -it / 5 } +
-                            fadeIn(tween(180))) togetherWith
-                            (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { if (forward) -it / 5 else it / 5 } +
-                                fadeOut(tween(140)))
-                    },
-                    label = "login_role_transition",
-                ) { role ->
-                    if (role == UserRole.OWNER) {
-                        OwnerLoginPanel(
-                            teacherName = teacherName,
-                            schoolName = titleName,
-                            hasOwnerPin = hasOwnerPin,
-                            cloudUserEmail = cloudUserEmail,
-                            isCloudSignedIn = isCloudSignedIn,
-                            isGoogleSigningIn = isGoogleSigningIn,
-                            ownerPin = ownerPin,
-                            pinVisible = pinVisible,
-                            error = ownerError,
-                            verifying = verifyingPin,
-                            onPinChange = {
-                                ownerPin = it.filter(Char::isDigit).take(6)
-                                ownerError = null
-                            },
-                            onTogglePinVisible = { pinVisible = !pinVisible },
-                            onGoogleSignIn = onGoogleSignIn,
-                            onSubmit = { submitOwner() },
-                        )
-                    } else {
-                        ParentLoginPanel(
-                            studentIdInput = studentIdInput,
-                            parentPinInput = parentPinInput,
-                            pinVisible = parentPinVisible,
-                            isCloudSignedIn = isCloudSignedIn,
-                            cloudUserEmail = cloudUserEmail,
-                            isGoogleSigningIn = isGoogleSigningIn,
-                            fetching = fetchingReport,
-                            error = parentError,
-                            onStudentIdChange = {
-                                studentIdInput = normalizeCustomId(it)
-                                parentError = null
-                            },
-                            onParentPinChange = {
-                                parentPinInput = sanitizeParentPin(it)
-                                parentError = null
-                            },
-                            onTogglePinVisible = { parentPinVisible = !parentPinVisible },
-                            onGoogleSignIn = onGoogleSignIn,
-                            onSubmit = { submitParent() },
-                        )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FamilyRestroom,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "View Child's Report",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Live updates • Read-only access",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = studentIdInput,
+                        onValueChange = {
+                            studentIdInput = normalizeCustomId(it)
+                            parentError = null
+                        },
+                        label = { Text("Child's Student ID") },
+                        placeholder = { Text("e.g. CLS-2026-042") },
+                        leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
+                        singleLine = true,
+                        isError = parentError != null && studentIdInput.isBlank(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            imeAction = ImeAction.Next,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("parent_student_id_input"),
+                    )
+
+                    OutlinedTextField(
+                        value = parentPinInput,
+                        onValueChange = {
+                            parentPinInput = sanitizeParentPin(it)
+                            parentError = null
+                        },
+                        label = { Text("Access PIN (4–6 digits)") },
+                        placeholder = { Text("Enter child's access PIN") },
+                        leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(onClick = { parentPinVisible = !parentPinVisible }) {
+                                Icon(
+                                    imageVector = if (parentPinVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (parentPinVisible) "Hide PIN" else "Show PIN",
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        isError = parentError != null,
+                        supportingText = parentError?.let { msg -> { Text(msg) } }
+                            ?: { Text("Enter the Student ID and PIN given by your teacher.") },
+                        visualTransformation = if (parentPinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitParent() }),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("parent_pin_input"),
+                    )
+
+                    Button(
+                        onClick = { submitParent() },
+                        enabled = !fetchingReport,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("parent_login_button"),
+                    ) {
+                        if (fetchingReport) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Loading Report...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Text(
+                                text = "View My Child's Report",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            // Cloud Storage Info Note
+            // Privacy Guarantee Note
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -433,452 +396,278 @@ fun RoleLoginScreen(
                     verticalAlignment = Alignment.Top,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Info,
+                        imageVector = Icons.Rounded.Shield,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = if (selectedRole == UserRole.OWNER) {
-                            if (isCloudSignedIn) {
-                                "Cloud sync is active for $titleName. Your existing students, marks, attendance, and fees are backed up automatically and work offline too."
-                            } else {
-                                "Sign in with Google to back up $titleName to the cloud and sync across phones. Your existing on-device records are uploaded automatically."
-                            }
-                        } else {
-                            if (isCloudSignedIn) {
-                                "Connected to cloud. Enter your child's Student ID and 4–6 digit Access PIN to view live updates automatically. No list of other students is ever shown."
-                            } else {
-                                "Sign in with Google to stream your child's live report from any phone, or enter their Student ID & Access PIN if saved on this device."
-                            }
-                        },
+                        text = "Private access: you can only view your own child's attendance, test marks, fees, and teacher remarks. Reports refresh automatically whenever the teacher updates records.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Subtle Teacher/Owner Login footer link (separate hidden Admin route)
+            TextButton(
+                onClick = onOpenTeacherLogin,
+                modifier = Modifier.testTag("footer_teacher_login_link"),
+            ) {
+                Text(
+                    text = "Teacher Login",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
 
+/**
+ * Separate locked-down Teacher/Owner Login screen.
+ * Reached only via the footer "Teacher Login" link on the Parent Portal.
+ * Requires verified Google Sign-In matching the single allowed owner account.
+ * Contains NO "Continue as Owner" button, NO hardcoded PIN, and NO bypass.
+ */
 @Composable
-private fun RoleTabButton(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val bg = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent
-    val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = bg,
-        shadowElevation = if (selected) 2.dp else 0.dp,
-        modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun OwnerLoginPanel(
-    teacherName: String,
+fun TeacherLoginScreen(
     schoolName: String,
-    hasOwnerPin: Boolean,
-    cloudUserEmail: String?,
-    isCloudSignedIn: Boolean,
     isGoogleSigningIn: Boolean,
-    ownerPin: String,
-    pinVisible: Boolean,
-    error: String?,
-    verifying: Boolean,
-    onPinChange: (String) -> Unit,
-    onTogglePinVisible: () -> Unit,
+    accessDeniedError: String?,
+    currentThemeMode: ThemeMode,
+    isDarkNow: Boolean,
+    onToggleTheme: () -> Unit,
     onGoogleSignIn: () -> Unit,
-    onSubmit: () -> Unit,
+    onBack: () -> Unit,
 ) {
+    BackHandler(onBack = onBack)
+
+    val heroBrush = remember {
+        Brush.linearGradient(colors = listOf(BrandBlue, BrandIndigo, BrandPurple))
+    }
+    val titleName = schoolName.ifBlank { DEFAULT_CLASS_NAME }
+
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AdminPanelSettings,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
+        // Gradient Hero Header with Back Button
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+                .background(heroBrush),
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.08f),
+                    radius = size.width * 0.34f,
+                    center = Offset(size.width * 0.16f, size.height * 0.18f),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.07f),
+                    radius = size.width * 0.4f,
+                    center = Offset(size.width * 0.88f, size.height * 0.85f),
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Welcome, ${teacherName.ifBlank { "Teacher" }}",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "$schoolName • Full Access",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
 
-        // Cloud Backup Status / Google Sign-In
-        if (isCloudSignedIn) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.extColors.greenBg,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CloudDone,
-                        contentDescription = null,
-                        tint = MaterialTheme.extColors.greenText,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Cloud Sync Active • ${cloudUserEmail.orEmpty().ifBlank { "Google Account" }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.extColors.greenText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        } else {
-            OutlinedButton(
-                onClick = onGoogleSignIn,
-                enabled = !isGoogleSigningIn,
-                shape = RoundedCornerShape(14.dp),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("owner_google_signin_button"),
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 30.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (isGoogleSigningIn) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Connecting to Google...")
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.AccountCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Sign in with Google (Cloud Sync)",
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        if (hasOwnerPin) {
-            OutlinedTextField(
-                value = ownerPin,
-                onValueChange = onPinChange,
-                label = { Text("Owner PIN") },
-                placeholder = { Text("Enter 4–6 digit PIN") },
-                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                trailingIcon = {
-                    IconButton(onClick = onTogglePinVisible) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("teacher_login_back_button"),
+                    ) {
                         Icon(
-                            imageVector = if (pinVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (pinVisible) "Hide PIN" else "Show PIN",
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to Parent Portal",
+                            tint = Color.White,
                         )
                     }
-                },
-                singleLine = true,
-                isError = error != null,
-                supportingText = error?.let { msg -> { Text(msg) } },
-                visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.NumberPassword,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("owner_pin_input"),
-            )
-        } else {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+                    IconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier.testTag("teacher_login_theme_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkNow) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = "Toggle theme (${currentThemeMode.label})",
+                            tint = Color.White,
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.size(68.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            contentDescription = "Teacher Login",
+                            tint = BrandIndigo,
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
                 Text(
-                    text = "Default Owner access is ready. You can set an optional Owner PIN in Settings to lock editing.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp),
+                    text = "Teacher Login",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "$titleName • Authorized Owner Only",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFE0E7FF),
+                    textAlign = TextAlign.Center,
                 )
             }
         }
 
-        Button(
-            onClick = onSubmit,
-            enabled = !verifying,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo, contentColor = Color.White),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
-                .testTag("owner_login_button"),
+                .widthIn(max = 520.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = if (hasOwnerPin) "Unlock Owner Access" else "Continue as Owner",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ParentLoginPanel(
-    studentIdInput: String,
-    parentPinInput: String,
-    pinVisible: Boolean,
-    isCloudSignedIn: Boolean,
-    cloudUserEmail: String?,
-    isGoogleSigningIn: Boolean,
-    fetching: Boolean,
-    error: String?,
-    onStudentIdChange: (String) -> Unit,
-    onParentPinChange: (String) -> Unit,
-    onTogglePinVisible: () -> Unit,
-    onGoogleSignIn: () -> Unit,
-    onSubmit: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.FamilyRestroom,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Parent Portal",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = "Read-only • Attendance, Marks & Fees",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        if (isCloudSignedIn) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.extColors.greenBg,
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(24.dp)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = "Owner Verification",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Sign in with the verified $titleName owner Google account to manage classes, students, attendance, marks, fees, and cloud backups.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    if (!accessDeniedError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = accessDeniedError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onGoogleSignIn,
+                        enabled = !isGoogleSigningIn,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandIndigo,
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("owner_google_signin_button"),
+                    ) {
+                        if (isGoogleSigningIn) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Verifying Owner Account...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Sign in with Google",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CloudDone,
+                        imageVector = Icons.Rounded.Lock,
                         contentDescription = null,
-                        tint = MaterialTheme.extColors.greenText,
-                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "Live Cloud Lookup Ready (${cloudUserEmail.orEmpty().ifBlank { "Google" }})",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.extColors.greenText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = "Access is strictly locked to the single authorized owner account both inside this app and in Cloud Firestore security rules.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        } else {
-            OutlinedButton(
-                onClick = onGoogleSignIn,
-                enabled = !isGoogleSigningIn,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("parent_google_signin_button"),
-            ) {
-                if (isGoogleSigningIn) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Signing in...")
-                } else {
-                    Icon(Icons.Rounded.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Sign in with Google for Live Report",
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        OutlinedTextField(
-            value = studentIdInput,
-            onValueChange = onStudentIdChange,
-            label = { Text("Child's Student ID") },
-            placeholder = { Text("e.g. CLS-2026-042") },
-            leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
-            singleLine = true,
-            isError = error != null && studentIdInput.isBlank(),
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Characters,
-                imeAction = ImeAction.Next,
-            ),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("parent_student_id_input"),
-        )
-
-        OutlinedTextField(
-            value = parentPinInput,
-            onValueChange = onParentPinChange,
-            label = { Text("Access PIN (4–6 digits)") },
-            placeholder = { Text("Enter child's access PIN") },
-            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-            trailingIcon = {
-                IconButton(onClick = onTogglePinVisible) {
-                    Icon(
-                        imageVector = if (pinVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = if (pinVisible) "Hide PIN" else "Show PIN",
-                    )
-                }
-            },
-            singleLine = true,
-            isError = error != null,
-            supportingText = error?.let { msg -> { Text(msg) } }
-                ?: { Text("Both Student ID and Access PIN are required for private access.") },
-            visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.NumberPassword,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("parent_pin_input"),
-        )
-
-        Button(
-            onClick = onSubmit,
-            enabled = !fetching,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .testTag("parent_login_button"),
-        ) {
-            if (fetching) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Loading Report...", fontWeight = FontWeight.Bold)
-            } else {
-                Text(
-                    text = "View My Child's Report",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
             }
         }
     }
