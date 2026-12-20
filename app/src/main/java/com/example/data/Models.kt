@@ -1,6 +1,8 @@
 package com.example.data
 
 import androidx.compose.runtime.Immutable
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,6 +85,8 @@ data class StudentItem(
     val paidFees: Double = 0.0,
     val feeDueDate: String = "",
     val customId: String = "",
+    val parentPin: String = "",
+    val teacherRemarks: String = "",
 ) {
     val pendingFees: Double
         get() = (totalFees - paidFees).coerceAtLeast(0.0)
@@ -167,6 +171,28 @@ fun generateUniqueCustomId(
         num++
     }
     return "$prefix-${System.currentTimeMillis() % 100000}"
+}
+
+private val pinRandom = SecureRandom()
+
+fun sanitizeParentPin(raw: String): String =
+    raw.filter(Char::isDigit).take(6)
+
+fun isValidParentPin(raw: String): Boolean {
+    val clean = raw.trim()
+    return clean.length in 4..6 && clean.all(Char::isDigit)
+}
+
+fun generateParentPin(): String =
+    String.format(Locale.US, "%06d", pinRandom.nextInt(1_000_000))
+
+fun computeParentAccessKey(rawCustomId: String, rawPin: String): String {
+    val normId = normalizeCustomId(rawCustomId)
+    val cleanPin = sanitizeParentPin(rawPin)
+    if (normId.isBlank() || !isValidParentPin(cleanPin)) return ""
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("$normId:$cleanPin".toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
 }
 
 @Immutable

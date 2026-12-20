@@ -44,6 +44,7 @@ import com.example.data.ClassRepository
 import com.example.data.CloudParentReport
 import com.example.data.DEFAULT_CLASS_NAME
 import com.example.data.FirestoreSyncManager
+import com.example.data.ParentReportStreamEvent
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
 import com.example.data.UserRole
@@ -141,6 +142,7 @@ private fun EducateAcademyApp(
     val cloudUserEmail by vm.cloudUserEmail.collectAsStateWithLifecycle()
     val cloudSynced by vm.cloudSynced.collectAsStateWithLifecycle()
     val isMigrating by vm.isMigrating.collectAsStateWithLifecycle()
+    val lastMigrationSummary by vm.lastMigrationSummary.collectAsStateWithLifecycle()
     val syncError by vm.syncError.collectAsStateWithLifecycle()
 
     var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
@@ -149,7 +151,9 @@ private fun EducateAcademyApp(
     var showSplash by remember { mutableStateOf(true) }
     var activeSessionRole by remember { mutableStateOf<UserRole?>(null) }
     var activeParentStudentId by remember { mutableStateOf<String?>(null) }
+    var activeParentCreds by remember { mutableStateOf<Pair<String, String>?>(null) }
     var activeCloudParentReport by remember { mutableStateOf<CloudParentReport?>(null) }
+    var parentLiveStatusMessage by remember { mutableStateOf<String?>(null) }
     var showProfile by remember { mutableStateOf(false) }
     var showFeesOverview by remember { mutableStateOf(false) }
     var standardInitialTab by remember { mutableIntStateOf(0) }
@@ -193,6 +197,26 @@ private fun EducateAcademyApp(
     LaunchedEffect(vm) {
         vm.snackbar.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    // Real-time Firestore listener for active Parent Portal session
+    LaunchedEffect(activeParentCreds, currentUser?.uid) {
+        val creds = activeParentCreds ?: return@LaunchedEffect
+        if (currentUser == null) return@LaunchedEffect
+        vm.observeCloudParentReport(creds.first, creds.second).collect { event ->
+            when (event) {
+                is ParentReportStreamEvent.Loaded -> {
+                    activeCloudParentReport = event.report
+                    parentLiveStatusMessage = null
+                }
+                ParentReportStreamEvent.NotFound -> {
+                    parentLiveStatusMessage = "Report access was updated or revoked by the teacher. Please log in again."
+                }
+                is ParentReportStreamEvent.Error -> {
+                    parentLiveStatusMessage = event.message
+                }
+            }
         }
     }
 
@@ -314,29 +338,35 @@ private fun EducateAcademyApp(
                             },
                             onGoogleSignIn = { triggerGoogleSignIn() },
                             onVerifyOwnerPin = { vm.verifyOwnerPin(it) },
-                            onFindStudentByCustomId = { vm.findStudentByCustomId(it) },
-                            onFetchCloudParentReport = { vm.fetchCloudParentReport(it) },
+                            onFindStudentByCustomIdAndPin = { id, pin -> vm.findStudentByCustomIdAndPin(id, pin) },
+                            onFetchCloudParentReport = { id, pin -> vm.fetchCloudParentReport(id, pin) },
                             onOwnerLoginSuccess = {
                                 vm.saveSession(UserRole.OWNER, null)
                                 activeParentStudentId = null
+                                activeParentCreds = null
                                 activeCloudParentReport = null
+                                parentLiveStatusMessage = null
                                 activeSessionRole = UserRole.OWNER
                             },
                             onParentLoginSuccess = { student ->
                                 vm.openStandard(null)
                                 showProfile = false
                                 showFeesOverview = false
+                                activeParentCreds = null
                                 activeCloudParentReport = null
+                                parentLiveStatusMessage = null
                                 vm.saveSession(UserRole.PARENT, student.id)
                                 activeParentStudentId = student.id
                                 activeSessionRole = UserRole.PARENT
                             },
-                            onCloudParentLoginSuccess = { report ->
+                            onCloudParentLoginSuccess = { normId, cleanPin, report ->
                                 vm.openStandard(null)
                                 showProfile = false
                                 showFeesOverview = false
                                 activeParentStudentId = null
+                                parentLiveStatusMessage = null
                                 activeCloudParentReport = report
+                                activeParentCreds = normId to cleanPin
                                 activeSessionRole = UserRole.PARENT
                             },
                         )
@@ -347,6 +377,7 @@ private fun EducateAcademyApp(
                         if (report != null) {
                             ParentPortalScreen(
                                 report = report,
+                                liveStatusMessage = parentLiveStatusMessage,
                                 currentThemeMode = themeMode,
                                 isDarkNow = isDarkNow,
                                 onToggleTheme = {
@@ -355,7 +386,9 @@ private fun EducateAcademyApp(
                                 },
                                 onLogout = {
                                     vm.saveSession(UserRole.OWNER, null)
+                                    activeParentCreds = null
                                     activeCloudParentReport = null
+                                    parentLiveStatusMessage = null
                                     activeParentStudentId = null
                                     activeSessionRole = null
                                 },
@@ -413,8 +446,10 @@ private fun EducateAcademyApp(
                             isMigrating = isMigrating,
                             isGoogleSigningIn = isGoogleSigningIn,
                             syncError = syncError,
+                            lastMigrationSummary = lastMigrationSummary,
                             onGoogleSignIn = { triggerGoogleSignIn() },
                             onSyncAllNow = { vm.syncAllNow() },
+                            onMigrateLocalToCloud = { vm.migrateLocalDataToCloud() },
                             onSignOutGoogle = {
                                 signOutGoogle(credentialManager, scope) {
                                     currentUser = null
@@ -464,12 +499,12 @@ private fun EducateAcademyApp(
                                     vm.openStandard(null)
                                     standardInitialTab = 0
                                 },
-                                onAddStudent = { name, subs, phone, total, paid, due, customId, onErr ->
-                                    vm.addStudent(stdId, name, subs, phone, total, paid, due, customId, onErr)
+                                onAddStudent = { name, subs, phone, total, paid, due, customId, pin, remarks, onErr ->
+                                    vm.addStudent(stdId, name, subs, phone, total, paid, due, customId, pin, remarks, onErr)
                                 },
                                 onBulkAddStudents = { raw, subs -> vm.bulkAddStudents(stdId, raw, subs) },
-                                onUpdateStudent = { stu, name, subs, phone, total, paid, due, customId, onErr ->
-                                    vm.updateStudent(stu, name, subs, phone, total, paid, due, customId, onErr)
+                                onUpdateStudent = { stu, name, subs, phone, total, paid, due, customId, pin, remarks, onErr ->
+                                    vm.updateStudent(stu, name, subs, phone, total, paid, due, customId, pin, remarks, onErr)
                                 },
                                 onUpdateStudentFees = { stu, phone, total, paid, due ->
                                     vm.updateStudentFees(stu, phone, total, paid, due)
@@ -526,6 +561,7 @@ private fun EducateAcademyApp(
                             cloudSynced = cloudSynced,
                             isMigrating = isMigrating,
                             syncError = syncError,
+                            onMigrateLocalToCloud = { vm.migrateLocalDataToCloud() },
                             onToggleTheme = {
                                 val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
                                 vm.setThemeMode(next)

@@ -46,7 +46,7 @@
     },
     "Student": {
       "title": "Student",
-      "description": "Private student record including parent mobile number, fees, and unique custom Student ID.",
+      "description": "Private student record including parent mobile number, fees, custom Student ID, 4-6 digit parent access PIN, and teacher remarks.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -59,10 +59,12 @@
         "paidFees": { "type": "number" },
         "feeDueDate": { "type": "string" },
         "customId": { "type": "string" },
+        "parentPin": { "type": "string", "description": "4-6 digit parent access PIN (owner-only; never copied to parentReports)." },
+        "teacherRemarks": { "type": "string", "description": "Teacher performance notes for this student (max 500 chars)." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "standardId", "name", "subjectIds", "rollOrder", "parentPhone", "totalFees", "paidFees", "feeDueDate", "customId", "createdAt", "updatedAt"]
+      "required": ["userId", "standardId", "name", "subjectIds", "rollOrder", "parentPhone", "totalFees", "paidFees", "feeDueDate", "customId", "parentPin", "teacherRemarks", "createdAt", "updatedAt"]
     },
     "AttendanceSheet": {
       "title": "Attendance Sheet",
@@ -101,7 +103,7 @@
     },
     "ParentReport": {
       "title": "Parent Report",
-      "description": "Non-PII read-only snapshot keyed by normalized custom Student ID for single-document Parent Portal lookup.",
+      "description": "Non-PII read-only snapshot keyed by 64-char SHA-256 hex digest of 'NORMALIZED_ID:PIN' for unguessable single-document live Parent Portal lookup. Contains zero phone numbers, emails, or plaintext PINs.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string" },
@@ -112,12 +114,13 @@
         "totalFees": { "type": "number" },
         "paidFees": { "type": "number" },
         "feeDueDate": { "type": "string" },
+        "teacherRemarks": { "type": "string" },
         "attendanceEntries": { "type": "array" },
         "testEntries": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerId", "customId", "studentName", "standardName", "schoolName", "totalFees", "paidFees", "feeDueDate", "attendanceEntries", "testEntries", "createdAt", "updatedAt"]
+      "required": ["ownerId", "customId", "studentName", "standardName", "schoolName", "totalFees", "paidFees", "feeDueDate", "teacherRemarks", "attendanceEntries", "testEntries", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -135,7 +138,7 @@
     },
     "/users/{userId}/students/{studentId}": {
       "schema": { "$ref": "#/entities/Student" },
-      "description": "Private student roster, fees, phone numbers, and custom Student IDs."
+      "description": "Private student roster, fees, phone numbers, custom Student IDs, parent access PINs, and teacher remarks."
     },
     "/users/{userId}/attendance/{sheetId}": {
       "schema": { "$ref": "#/entities/AttendanceSheet" },
@@ -145,9 +148,9 @@
       "schema": { "$ref": "#/entities/TestRecord" },
       "description": "Test marks sheets per standard."
     },
-    "/parentReports/{customId}": {
+    "/parentReports/{accessKey}": {
       "schema": { "$ref": "#/entities/ParentReport" },
-      "description": "Non-PII, non-listable single-student report for authenticated Parent Portal lookup by Student ID."
+      "description": "Non-PII, non-listable single-student report keyed by SHA-256('CUSTOM_ID:PIN') for real-time Parent Portal lookup."
     }
   }
 }

@@ -97,8 +97,10 @@ fun ProfileScreen(
     isMigrating: Boolean = false,
     isGoogleSigningIn: Boolean = false,
     syncError: String? = null,
+    lastMigrationSummary: String? = null,
     onGoogleSignIn: () -> Unit = {},
     onSyncAllNow: () -> Unit = {},
+    onMigrateLocalToCloud: () -> Unit = onSyncAllNow,
     onSignOutGoogle: () -> Unit = {},
     onBack: () -> Unit,
     onSaveProfile: (String, String, ThemeMode) -> Unit,
@@ -366,12 +368,53 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
+                    if (!lastMigrationSummary.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.extColors.greenBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                        ) {
+                            Text(
+                                text = lastMigrationSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.extColors.greenText,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                     if (isCloudSignedIn) {
+                        Button(
+                            onClick = onMigrateLocalToCloud,
+                            enabled = !isMigrating,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("migrate_local_to_cloud_button"),
+                        ) {
+                            if (isMigrating) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Migrating to Cloud...")
+                            } else {
+                                Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Migrate Local Data to Cloud")
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Button(
+                            OutlinedButton(
                                 onClick = onSyncAllNow,
                                 enabled = !isMigrating,
                                 shape = RoundedCornerShape(14.dp),
@@ -380,19 +423,9 @@ fun ProfileScreen(
                                     .height(48.dp)
                                     .testTag("sync_cloud_now_button"),
                             ) {
-                                if (isMigrating) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Syncing...")
-                                } else {
-                                    Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Sync Now")
-                                }
+                                Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sync Now")
                             }
                             OutlinedButton(
                                 onClick = onSignOutGoogle,
@@ -427,7 +460,7 @@ fun ProfileScreen(
                             } else {
                                 Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Sign in with Google")
+                                Text("Sign in with Google to Migrate & Sync")
                             }
                         }
                     }

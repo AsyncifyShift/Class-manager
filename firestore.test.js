@@ -5,12 +5,19 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "teacher_alice";
 const BOB_UID = "teacher_bob";
 const PARENT_UID = "parent_viewer";
+
+function accessKey(customId, pin) {
+  return crypto.createHash("sha256").update(`${customId.trim().toUpperCase()}:${pin.trim()}`).digest("hex");
+}
+
+const SAMPLE_KEY = accessKey("SC12-001", "482910");
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
@@ -39,7 +46,7 @@ test("Unauthenticated users cannot read or write any teacher or parent data", as
   const unauth = testEnv.unauthenticatedContext().firestore();
   const ts = new Date(Date.now() - 1000);
   await assertFails(unauth.collection("users").doc(ALICE_UID).collection("students").get());
-  await assertFails(unauth.collection("parentReports").doc("SC12-001").get());
+  await assertFails(unauth.collection("parentReports").doc(SAMPLE_KEY).get());
   await assertFails(unauth.collection("parentReports").get());
   await assertFails(
     unauth.collection("users").doc(ALICE_UID).collection("standards").doc("std_1").set({
@@ -53,7 +60,7 @@ test("Unauthenticated users cannot read or write any teacher or parent data", as
   );
 });
 
-test("Owner can manage private profile, standards, students, attendance, and tests", async () => {
+test("Owner can manage private profile and students including parentPin and teacherRemarks", async () => {
   const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 10000);
   const updated = new Date(Date.now() - 1000);
@@ -82,6 +89,8 @@ test("Owner can manage private profile, standards, students, attendance, and tes
       paidFees: 2000,
       feeDueDate: "2026-12-31",
       customId: "SC12-001",
+      parentPin: "482910",
+      teacherRemarks: "Strong progress in Physics.",
       createdAt: created,
       updatedAt: created,
     })
@@ -90,6 +99,15 @@ test("Owner can manage private profile, standards, students, attendance, and tes
   await assertSucceeds(
     alice.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").update({
       paidFees: 3500,
+      teacherRemarks: "Excellent work in Unit Test 2!",
+      updatedAt: updated,
+    })
+  );
+
+  // Reject invalid PIN format (letters or too short)
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").update({
+      parentPin: "12",
       updatedAt: updated,
     })
   );
@@ -120,7 +138,7 @@ test("Owner can manage private profile, standards, students, attendance, and tes
   }));
 });
 
-test("Parent report allows single-doc get for signed-in users but blocks listing and unauthorized edits", async () => {
+test("Parent report enforces SHA-256 accessKey, blocks listing, and rejects PII/PIN fields", async () => {
   const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
   const parent = testEnv.authenticatedContext(PARENT_UID).firestore();
   const bob = testEnv.authenticatedContext(BOB_UID).firestore();
@@ -128,7 +146,7 @@ test("Parent report allows single-doc get for signed-in users but blocks listing
   const updated = new Date(Date.now() - 1000);
 
   await assertSucceeds(
-    alice.collection("parentReports").doc("SC12-001").set({
+    alice.collection("parentReports").doc(SAMPLE_KEY).set({
       ownerId: ALICE_UID,
       customId: "SC12-001",
       studentName: "Aarav Patel",
@@ -137,6 +155,7 @@ test("Parent report allows single-doc get for signed-in users but blocks listing
       totalFees: 5000,
       paidFees: 2000,
       feeDueDate: "2026-12-31",
+      teacherRemarks: "Consistent attendance and effort.",
       attendanceEntries: [{ title: "Unit 1", subjectName: "Physics", date: "2026-12-19", status: "P" }],
       testEntries: [{ testName: "Test 1", date: "2026-12-19", totalObtained: 45, totalMax: 50, rows: [] }],
       createdAt: created,
@@ -144,17 +163,19 @@ test("Parent report allows single-doc get for signed-in users but blocks listing
     })
   );
 
-  // Parent can fetch exact Student ID report
-  await assertSucceeds(parent.collection("parentReports").doc("SC12-001").get());
+  // Parent can fetch exact SHA-256 accessKey report
+  await assertSucceeds(parent.collection("parentReports").doc(SAMPLE_KEY).get());
+  // Reject non-hashed plain customId lookup
+  await assertFails(parent.collection("parentReports").doc("SC12-001").get());
   // Nobody can list/scrape all student reports
   await assertFails(parent.collection("parentReports").get());
   await assertFails(alice.collection("parentReports").get());
   // Parent or other teacher cannot edit or delete
-  await assertFails(parent.collection("parentReports").doc("SC12-001").update({ paidFees: 5000, updatedAt: updated }));
-  await assertFails(bob.collection("parentReports").doc("SC12-001").delete());
-  // Reject phone PII field in parentReports
+  await assertFails(parent.collection("parentReports").doc(SAMPLE_KEY).update({ paidFees: 5000, updatedAt: updated }));
+  await assertFails(bob.collection("parentReports").doc(SAMPLE_KEY).delete());
+  // Reject phone PII or plaintext PIN in parentReports
   await assertFails(
-    alice.collection("parentReports").doc("SC12-002").set({
+    alice.collection("parentReports").doc(accessKey("SC12-002", "112233")).set({
       ownerId: ALICE_UID,
       customId: "SC12-002",
       studentName: "Test",
@@ -164,6 +185,25 @@ test("Parent report allows single-doc get for signed-in users but blocks listing
       totalFees: 0,
       paidFees: 0,
       feeDueDate: "",
+      teacherRemarks: "",
+      attendanceEntries: [],
+      testEntries: [],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    alice.collection("parentReports").doc(accessKey("SC12-003", "112233")).set({
+      ownerId: ALICE_UID,
+      customId: "SC12-003",
+      studentName: "Test",
+      standardName: "Science 12th",
+      schoolName: "Educate Academy",
+      parentPin: "112233",
+      totalFees: 0,
+      paidFees: 0,
+      feeDueDate: "",
+      teacherRemarks: "",
       attendanceEntries: [],
       testEntries: [],
       createdAt: created,

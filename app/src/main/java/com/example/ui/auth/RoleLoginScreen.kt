@@ -90,7 +90,9 @@ import com.example.data.DEFAULT_CLASS_NAME
 import com.example.data.StudentItem
 import com.example.data.ThemeMode
 import com.example.data.UserRole
+import com.example.data.isValidParentPin
 import com.example.data.normalizeCustomId
+import com.example.data.sanitizeParentPin
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.BrandIndigo
 import com.example.ui.theme.BrandPurple
@@ -111,11 +113,11 @@ fun RoleLoginScreen(
     onToggleTheme: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onVerifyOwnerPin: suspend (String) -> Boolean,
-    onFindStudentByCustomId: (String) -> StudentItem?,
-    onFetchCloudParentReport: suspend (String) -> Result<CloudParentReport?>,
+    onFindStudentByCustomIdAndPin: (String, String) -> StudentItem?,
+    onFetchCloudParentReport: suspend (String, String) -> Result<CloudParentReport?>,
     onOwnerLoginSuccess: () -> Unit,
     onParentLoginSuccess: (StudentItem) -> Unit,
-    onCloudParentLoginSuccess: (CloudParentReport) -> Unit,
+    onCloudParentLoginSuccess: (String, String, CloudParentReport) -> Unit,
 ) {
     var selectedRole by rememberSaveable { mutableStateOf(UserRole.OWNER) }
     var ownerPin by remember { mutableStateOf("") }
@@ -124,6 +126,8 @@ fun RoleLoginScreen(
     var verifyingPin by remember { mutableStateOf(false) }
 
     var studentIdInput by rememberSaveable { mutableStateOf("") }
+    var parentPinInput by rememberSaveable { mutableStateOf("") }
+    var parentPinVisible by remember { mutableStateOf(false) }
     var parentError by remember { mutableStateOf<String?>(null) }
     var fetchingReport by remember { mutableStateOf(false) }
 
@@ -163,8 +167,13 @@ fun RoleLoginScreen(
     fun submitParent() {
         focusManager.clearFocus()
         val normalized = normalizeCustomId(studentIdInput)
+        val cleanPin = sanitizeParentPin(parentPinInput)
         if (normalized.isEmpty()) {
             parentError = "Enter your child's Student ID."
+            return
+        }
+        if (!isValidParentPin(cleanPin)) {
+            parentError = "Enter the 4 to 6 digit Access PIN provided by Educate Academy."
             return
         }
         if (fetchingReport) return
@@ -174,28 +183,28 @@ fun RoleLoginScreen(
             fetchingReport = true
             parentError = null
             scope.launch {
-                val res = onFetchCloudParentReport(normalized)
+                val res = onFetchCloudParentReport(normalized, cleanPin)
                 fetchingReport = false
                 val cloudReport = res.getOrNull()
                 if (cloudReport != null) {
-                    onCloudParentLoginSuccess(cloudReport)
+                    onCloudParentLoginSuccess(normalized, cleanPin, cloudReport)
                     return@launch
                 }
-                // Fallback to on-device student record if offline or not yet synced.
-                val localMatch = onFindStudentByCustomId(normalized)
+                // Fallback to on-device student record if offline or not yet synced (still requires matching PIN!).
+                val localMatch = onFindStudentByCustomIdAndPin(normalized, cleanPin)
                 if (localMatch != null) {
                     onParentLoginSuccess(localMatch)
                 } else if (res.isFailure) {
-                    parentError = "Could not reach cloud right now. Check internet and try again."
+                    parentError = "Offline or unable to reach cloud right now. Check your internet connection and try again."
                 } else {
-                    parentError = "No student found with ID \"$normalized\". Double-check the ID with Educate Academy."
+                    parentError = "Invalid Student ID or Access PIN. Please verify both with Educate Academy."
                 }
             }
             return
         }
 
-        // Not signed in with Google yet: check local phone database as fallback.
-        val match = onFindStudentByCustomId(normalized)
+        // Not signed in with Google yet: check local phone database with both ID and PIN.
+        val match = onFindStudentByCustomIdAndPin(normalized, cleanPin)
         if (match != null) {
             parentError = null
             onParentLoginSuccess(match)
@@ -203,7 +212,7 @@ fun RoleLoginScreen(
             parentError = if (studentCount == 0) {
                 "Sign in with Google above to load your child's live report from the cloud."
             } else {
-                "No student found on this phone with ID \"$normalized\". Sign in with Google to search live cloud records."
+                "Invalid Student ID or Access PIN on this device. Sign in with Google for live cloud lookup."
             }
         }
     }
@@ -390,6 +399,8 @@ fun RoleLoginScreen(
                     } else {
                         ParentLoginPanel(
                             studentIdInput = studentIdInput,
+                            parentPinInput = parentPinInput,
+                            pinVisible = parentPinVisible,
                             isCloudSignedIn = isCloudSignedIn,
                             cloudUserEmail = cloudUserEmail,
                             isGoogleSigningIn = isGoogleSigningIn,
@@ -399,6 +410,11 @@ fun RoleLoginScreen(
                                 studentIdInput = normalizeCustomId(it)
                                 parentError = null
                             },
+                            onParentPinChange = {
+                                parentPinInput = sanitizeParentPin(it)
+                                parentError = null
+                            },
+                            onTogglePinVisible = { parentPinVisible = !parentPinVisible },
                             onGoogleSignIn = onGoogleSignIn,
                             onSubmit = { submitParent() },
                         )
@@ -432,9 +448,9 @@ fun RoleLoginScreen(
                             }
                         } else {
                             if (isCloudSignedIn) {
-                                "Connected to cloud. Enter your child's Student ID to view their latest attendance, marks, and remaining fees from any phone."
+                                "Connected to cloud. Enter your child's Student ID and 4–6 digit Access PIN to view live updates automatically. No list of other students is ever shown."
                             } else {
-                                "Sign in with Google to load your child's live report from any phone, or enter the Student ID if saved on this device."
+                                "Sign in with Google to stream your child's live report from any phone, or enter their Student ID & Access PIN if saved on this device."
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -682,12 +698,16 @@ private fun OwnerLoginPanel(
 @Composable
 private fun ParentLoginPanel(
     studentIdInput: String,
+    parentPinInput: String,
+    pinVisible: Boolean,
     isCloudSignedIn: Boolean,
     cloudUserEmail: String?,
     isGoogleSigningIn: Boolean,
     fetching: Boolean,
     error: String?,
     onStudentIdChange: (String) -> Unit,
+    onParentPinChange: (String) -> Unit,
+    onTogglePinVisible: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onSubmit: () -> Unit,
 ) {
@@ -786,21 +806,48 @@ private fun ParentLoginPanel(
             value = studentIdInput,
             onValueChange = onStudentIdChange,
             label = { Text("Child's Student ID") },
-            placeholder = { Text("e.g. SC12-001") },
+            placeholder = { Text("e.g. CLS-2026-042") },
             leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
+            singleLine = true,
+            isError = error != null && studentIdInput.isBlank(),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                imeAction = ImeAction.Next,
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("parent_student_id_input"),
+        )
+
+        OutlinedTextField(
+            value = parentPinInput,
+            onValueChange = onParentPinChange,
+            label = { Text("Access PIN (4–6 digits)") },
+            placeholder = { Text("Enter child's access PIN") },
+            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+            trailingIcon = {
+                IconButton(onClick = onTogglePinVisible) {
+                    Icon(
+                        imageVector = if (pinVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (pinVisible) "Hide PIN" else "Show PIN",
+                    )
+                }
+            },
             singleLine = true,
             isError = error != null,
             supportingText = error?.let { msg -> { Text(msg) } }
-                ?: { Text("Enter the unique ID provided by Educate Academy.") },
+                ?: { Text("Both Student ID and Access PIN are required for private access.") },
+            visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Characters,
+                keyboardType = KeyboardType.NumberPassword,
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onDone = { onSubmit() }),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("parent_student_id_input"),
+                .testTag("parent_pin_input"),
         )
 
         Button(

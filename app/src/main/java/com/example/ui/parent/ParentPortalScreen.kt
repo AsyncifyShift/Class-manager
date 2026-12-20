@@ -45,7 +45,10 @@ import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -208,7 +211,9 @@ fun ParentPortalScreen(
         standardName = standardName,
         studentName = student.name,
         customId = student.customId,
+        teacherRemarks = student.teacherRemarks,
         isCloudSource = false,
+        liveStatusMessage = null,
         totalFees = student.totalFees,
         paidFees = student.paidFees,
         feeDueDate = student.feeDueDate,
@@ -224,6 +229,7 @@ fun ParentPortalScreen(
 @Composable
 fun ParentPortalScreen(
     report: CloudParentReport,
+    liveStatusMessage: String? = null,
     currentThemeMode: ThemeMode,
     isDarkNow: Boolean,
     onToggleTheme: () -> Unit,
@@ -271,7 +277,9 @@ fun ParentPortalScreen(
         standardName = report.standardName,
         studentName = report.studentName,
         customId = report.customId,
+        teacherRemarks = report.teacherRemarks,
         isCloudSource = true,
+        liveStatusMessage = liveStatusMessage,
         totalFees = report.totalFees,
         paidFees = report.paidFees,
         feeDueDate = report.feeDueDate,
@@ -291,7 +299,9 @@ private fun ParentPortalContent(
     standardName: String,
     studentName: String,
     customId: String,
+    teacherRemarks: String,
     isCloudSource: Boolean,
+    liveStatusMessage: String?,
     totalFees: Double,
     paidFees: Double,
     feeDueDate: String,
@@ -390,8 +400,39 @@ private fun ParentPortalContent(
                         HeaderPill(icon = Icons.Rounded.Badge, text = "ID: $customId")
                     }
                     HeaderPill(
-                        icon = Icons.Rounded.Lock,
-                        text = if (isCloudSource) "Live Cloud • View Only" else "View Only",
+                        icon = if (isCloudSource && liveStatusMessage == null) Icons.Rounded.Sync else Icons.Rounded.Lock,
+                        text = when {
+                            isCloudSource && liveStatusMessage != null -> "Cached • Offline"
+                            isCloudSource -> "Live Sync • Read Only"
+                            else -> "Read Only"
+                        },
+                    )
+                }
+            }
+        }
+
+        if (!liveStatusMessage.isNullOrBlank()) {
+            Surface(
+                color = MaterialTheme.extColors.yellowBg,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WifiOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.extColors.yellowText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = liveStatusMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.extColors.yellowText,
                     )
                 }
             }
@@ -464,8 +505,8 @@ private fun ParentPortalContent(
                     .widthIn(max = 760.dp),
             ) { tab ->
                 when (tab) {
-                    0 -> ParentAttendanceTab(entries = attendanceEntries)
-                    1 -> ParentMarksTab(testCards = testCards)
+                    0 -> ParentAttendanceTab(entries = attendanceEntries, teacherRemarks = teacherRemarks)
+                    1 -> ParentMarksTab(testCards = testCards, teacherRemarks = teacherRemarks)
                     2 -> ParentFeesTab(totalFees = totalFees, paidFees = paidFees, feeDueDate = feeDueDate)
                 }
             }
@@ -527,7 +568,10 @@ private fun HeaderPill(icon: ImageVector?, text: String) {
 }
 
 @Composable
-private fun ParentAttendanceTab(entries: List<ParentAttendanceEntry>) {
+private fun ParentAttendanceTab(
+    entries: List<ParentAttendanceEntry>,
+    teacherRemarks: String,
+) {
     val present = remember(entries) { entries.count { it.status == "P" } }
     val absent = remember(entries) { entries.count { it.status == "A" } }
     val unmarked = remember(entries) { entries.count { it.status.isEmpty() } }
@@ -620,6 +664,9 @@ private fun ParentAttendanceTab(entries: List<ParentAttendanceEntry>) {
                             )
                         }
                     }
+                }
+                if (teacherRemarks.isNotBlank()) {
+                    TeacherRemarksCard(remarks = teacherRemarks)
                 }
             }
         }
@@ -738,7 +785,10 @@ private fun AttendanceHistoryRow(entry: ParentAttendanceEntry) {
 }
 
 @Composable
-private fun ParentMarksTab(testCards: List<ParentTestCardData>) {
+private fun ParentMarksTab(
+    testCards: List<ParentTestCardData>,
+    teacherRemarks: String,
+) {
     val allSubjectPercents = remember(testCards) {
         testCards.flatMap { card -> card.rows.mapNotNull { it.percent } }
     }
@@ -753,28 +803,33 @@ private fun ParentMarksTab(testCards: List<ParentTestCardData>) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "marks_summary", contentType = "summary") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                StatTile(
-                    label = "Tests",
-                    value = testCards.size.toString(),
-                    valueColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                )
-                StatTile(
-                    label = "Average",
-                    value = avgText,
-                    valueColor = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.weight(1f),
-                )
-                StatTile(
-                    label = "Highest",
-                    value = highText,
-                    valueColor = MaterialTheme.extColors.greenText,
-                    modifier = Modifier.weight(1f),
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    StatTile(
+                        label = "Tests",
+                        value = testCards.size.toString(),
+                        valueColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatTile(
+                        label = "Average",
+                        value = avgText,
+                        valueColor = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatTile(
+                        label = "Highest",
+                        value = highText,
+                        valueColor = MaterialTheme.extColors.greenText,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (teacherRemarks.isNotBlank()) {
+                    TeacherRemarksCard(remarks = teacherRemarks)
+                }
             }
         }
 
@@ -1079,6 +1134,53 @@ private fun ParentFeesTab(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeacherRemarksCard(remarks: String) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            .testTag("parent_teacher_remarks_card"),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Notes,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Teacher Remarks",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = remarks,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

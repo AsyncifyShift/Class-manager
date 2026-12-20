@@ -28,6 +28,11 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    // Lowercase 64-char SHA-256 hex digest of "NORMALIZED_CUSTOM_ID:PIN"
+    function isValidAccessKey(key) {
+      return key is string && key.matches('^[a-f0-9]{64}$');
+    }
+
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -79,6 +84,8 @@ service cloud.firestore {
         isValidNumber(data.paidFees) &&
         data.feeDueDate is string && data.feeDueDate.size() <= 40 &&
         data.customId is string && data.customId.size() <= 24 &&
+        data.parentPin is string && data.parentPin.matches('^([0-9]{4,6}|)$') &&
+        data.teacherRemarks is string && data.teacherRemarks.size() <= 500 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -108,15 +115,16 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
-    function isValidParentReport(data, customId) {
+    function isValidParentReport(data) {
       return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
-        data.customId == customId && customId.size() >= 1 && customId.size() <= 24 &&
+        data.customId is string && data.customId.size() >= 1 && data.customId.size() <= 24 &&
         data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100 &&
         data.standardName is string && data.standardName.size() <= 80 &&
         data.schoolName is string && data.schoolName.size() <= 120 &&
         isValidNumber(data.totalFees) &&
         isValidNumber(data.paidFees) &&
         data.feeDueDate is string && data.feeDueDate.size() <= 40 &&
+        data.teacherRemarks is string && data.teacherRemarks.size() <= 500 &&
         data.attendanceEntries is list && data.attendanceEntries.size() <= 300 &&
         data.testEntries is list && data.testEntries.size() <= 100 &&
         isValidTimestamp(data.createdAt) &&
@@ -185,15 +193,15 @@ service cloud.firestore {
         allow get: if isOwner(userId) && isValidId(studentId);
         allow create: if isOwner(userId) &&
           isValidId(studentId) &&
-          incoming().keys().hasAll(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasAll(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'parentPin', 'teacherRemarks', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'parentPin', 'teacherRemarks', 'createdAt', 'updatedAt']) &&
           isValidStudent(incoming(), userId);
         allow update: if isOwner(userId) &&
           isValidId(studentId) &&
           isValidStudent(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'parentPin', 'teacherRemarks', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(studentId);
       }
 
@@ -232,26 +240,26 @@ service cloud.firestore {
       }
     }
 
-    // ---- Non-PII Read-Only Parent Reports (Single-doc lookup by Student ID; NO listing) ----
+    // ---- Non-PII Read-Only Parent Reports (SHA-256('CUSTOM_ID:PIN') doc key; NO listing) ----
 
-    match /parentReports/{customId} {
+    match /parentReports/{accessKey} {
       allow list: if false;
-      allow get: if isSignedIn() && isValidId(customId);
+      allow get: if isSignedIn() && isValidAccessKey(accessKey);
       allow create: if isSignedIn() &&
-        isValidId(customId) &&
+        isValidAccessKey(accessKey) &&
         incoming().ownerId == request.auth.uid &&
-        incoming().keys().hasAll(['ownerId', 'customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'attendanceEntries', 'testEntries', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['ownerId', 'customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'attendanceEntries', 'testEntries', 'createdAt', 'updatedAt']) &&
-        isValidParentReport(incoming(), customId);
+        incoming().keys().hasAll(['ownerId', 'customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'teacherRemarks', 'attendanceEntries', 'testEntries', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'teacherRemarks', 'attendanceEntries', 'testEntries', 'createdAt', 'updatedAt']) &&
+        isValidParentReport(incoming());
       allow update: if isSignedIn() &&
-        isValidId(customId) &&
-        isValidParentReport(incoming(), customId) &&
+        isValidAccessKey(accessKey) &&
+        isValidParentReport(incoming()) &&
         existing().ownerId == request.auth.uid &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'attendanceEntries', 'testEntries', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'teacherRemarks', 'attendanceEntries', 'testEntries', 'updatedAt']);
       allow delete: if isSignedIn() &&
-        isValidId(customId) &&
+        isValidAccessKey(accessKey) &&
         existing().ownerId == request.auth.uid;
     }
   }

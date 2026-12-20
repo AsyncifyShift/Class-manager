@@ -39,10 +39,14 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -71,14 +75,19 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.FeeStatus
 import com.example.data.StudentItem
 import com.example.data.SubjectItem
 import com.example.data.formatFeeAmount
+import com.example.data.generateParentPin
 import com.example.data.generateUniqueCustomId
+import com.example.data.isValidParentPin
 import com.example.data.normalizeCustomId
+import com.example.data.sanitizeParentPin
 import com.example.data.sanitizePhoneInput
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
@@ -91,9 +100,9 @@ fun StudentsTab(
     subjects: List<SubjectItem>,
     students: List<StudentItem>,
     allTakenIdsUpper: Set<String>,
-    onAddStudent: (String, List<String>, String, Double, Double, String, String, (String?) -> Unit) -> Unit,
+    onAddStudent: (String, List<String>, String, Double, Double, String, String, String, String, (String?) -> Unit) -> Unit,
     onBulkAddStudents: (String, List<String>) -> Unit,
-    onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, String, (String?) -> Unit) -> Unit,
+    onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, String, String, String, (String?) -> Unit) -> Unit,
     onDeleteStudent: (StudentItem) -> Unit,
     onAddSubject: (String, Int, List<String>) -> Unit,
     onUpdateSubject: (SubjectItem, String, Int, Set<String>) -> Unit,
@@ -259,19 +268,27 @@ fun StudentsTab(
                     subjectMap = subjectMap,
                     onCopyId = {
                         if (student.customId.isNotBlank()) {
-                            clipboard.setText(AnnotatedString(student.customId))
-                            onMessage("Copied ID: ${student.customId}")
+                            val clipText = if (student.parentPin.isNotBlank()) {
+                                "${student.customId} (PIN: ${student.parentPin})"
+                            } else {
+                                student.customId
+                            }
+                            clipboard.setText(AnnotatedString(clipText))
+                            onMessage("Copied: $clipText")
                         }
                     },
                     onShareId = {
                         if (student.customId.isNotBlank()) {
-                            val shareText = "Parent Login ID for ${student.name} ($standardName): ${student.customId}\nUse this ID in the Parent Login tab to view attendance, marks, and fees."
+                            val pinLine = if (student.parentPin.isNotBlank()) {
+                                "\nAccess PIN: ${student.parentPin}"
+                            } else ""
+                            val shareText = "Parent Portal Login for ${student.name} ($standardName)\nStudent ID: ${student.customId}$pinLine\nUse this ID & PIN in the Parent Login tab to view live attendance, marks, fees, and teacher remarks."
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, shareText)
                             }
                             runCatching {
-                                context.startActivity(Intent.createChooser(intent, "Share Parent Login ID"))
+                                context.startActivity(Intent.createChooser(intent, "Share Parent Login ID & PIN"))
                             }.onFailure {
                                 onMessage("Could not open share menu.")
                             }
@@ -290,10 +307,13 @@ fun StudentsTab(
             val nextRoll = (students.maxOfOrNull { it.rollOrder } ?: 0) + 1
             generateUniqueCustomId(standardName, nextRoll, allTakenIdsUpper)
         }
+        val suggestedPin = remember { generateParentPin() }
         StudentEditorDialog(
             title = "Add Student",
             initialName = "",
             initialCustomId = suggestedId,
+            initialParentPin = suggestedPin,
+            initialRemarks = "",
             initialPhone = "",
             initialTotalFees = 0.0,
             initialPaidFees = 0.0,
@@ -304,8 +324,8 @@ fun StudentsTab(
                 val nextRoll = (students.maxOfOrNull { it.rollOrder } ?: 0) + 1
                 generateUniqueCustomId(standardName, nextRoll, allTakenIdsUpper)
             },
-            onSave = { name, customId, subs, phone, total, paid, due, setErr ->
-                onAddStudent(name, subs.toList(), phone, total, paid, due, customId) { err ->
+            onSave = { name, customId, pin, remarks, subs, phone, total, paid, due, setErr ->
+                onAddStudent(name, subs.toList(), phone, total, paid, due, customId, pin, remarks) { err ->
                     if (err != null) setErr(err) else showAddDialog = false
                 }
             },
@@ -318,6 +338,8 @@ fun StudentsTab(
             title = "Edit Student",
             initialName = target.name,
             initialCustomId = target.customId,
+            initialParentPin = target.parentPin.ifBlank { generateParentPin() },
+            initialRemarks = target.teacherRemarks,
             initialPhone = target.parentPhone,
             initialTotalFees = target.totalFees,
             initialPaidFees = target.paidFees,
@@ -328,8 +350,8 @@ fun StudentsTab(
                 val others = allTakenIdsUpper - normalizeCustomId(target.customId)
                 generateUniqueCustomId(standardName, target.rollOrder, others)
             },
-            onSave = { name, customId, subs, phone, total, paid, due, setErr ->
-                onUpdateStudent(target, name, subs.toList(), phone, total, paid, due, customId) { err ->
+            onSave = { name, customId, pin, remarks, subs, phone, total, paid, due, setErr ->
+                onUpdateStudent(target, name, subs.toList(), phone, total, paid, due, customId, pin, remarks) { err ->
                     if (err != null) setErr(err) else editingStudent = null
                 }
             },
@@ -445,7 +467,11 @@ private fun StudentRowCard(
                                         modifier = Modifier.size(12.dp),
                                     )
                                     Text(
-                                        text = student.customId,
+                                        text = if (student.parentPin.isNotBlank()) {
+                                            "${student.customId} • PIN ${student.parentPin}"
+                                        } else {
+                                            student.customId
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary,
@@ -453,7 +479,7 @@ private fun StudentRowCard(
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = "Copy ID ${student.customId}",
+                                        contentDescription = "Copy ID and PIN for ${student.name}",
                                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
                                         modifier = Modifier.size(11.dp),
                                     )
@@ -473,12 +499,12 @@ private fun StudentRowCard(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Share,
-                                        contentDescription = "Share Parent ID for ${student.name}",
+                                        contentDescription = "Share Parent ID and PIN for ${student.name}",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(11.dp),
                                     )
                                     Text(
-                                        text = "Share ID",
+                                        text = "Share",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -563,6 +589,27 @@ private fun StudentRowCard(
                 }
             }
 
+            if (student.teacherRemarks.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Notes,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = student.teacherRemarks,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (resolvedSubjects.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
@@ -594,6 +641,8 @@ private fun StudentEditorDialog(
     title: String,
     initialName: String,
     initialCustomId: String,
+    initialParentPin: String,
+    initialRemarks: String,
     initialPhone: String,
     initialTotalFees: Double,
     initialPaidFees: Double,
@@ -601,11 +650,14 @@ private fun StudentEditorDialog(
     subjects: List<SubjectItem>,
     initialSubjectIds: Set<String>,
     onGenerateId: () -> String,
-    onSave: (String, String, Set<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
+    onSave: (String, String, String, String, Set<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     var customId by remember(initialCustomId) { mutableStateOf(initialCustomId) }
+    var parentPin by remember(initialParentPin) { mutableStateOf(initialParentPin) }
+    var pinVisible by remember { mutableStateOf(true) }
+    var teacherRemarks by remember(initialRemarks) { mutableStateOf(initialRemarks) }
     var phone by remember(initialPhone) { mutableStateOf(initialPhone) }
     var totalText by remember(initialTotalFees) {
         mutableStateOf(if (initialTotalFees > 0.0) formatFeeNum(initialTotalFees) else "")
@@ -661,11 +713,59 @@ private fun StudentEditorDialog(
                     singleLine = true,
                     isError = error != null && error.orEmpty().contains("ID", ignoreCase = true),
                     supportingText = error?.takeIf { it.contains("ID", ignoreCase = true) }?.let { msg -> { Text(msg) } }
-                        ?: { Text("Parents use this ID to view attendance, marks & fees.") },
+                        ?: { Text("Share this ID + PIN with parents for live access.") },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("student_custom_id_input"),
+                )
+                OutlinedTextField(
+                    value = parentPin,
+                    onValueChange = {
+                        parentPin = sanitizeParentPin(it)
+                        error = null
+                    },
+                    label = { Text("Parent Access PIN (4–6 digits)") },
+                    placeholder = { Text("e.g. 482910") },
+                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                    trailingIcon = {
+                        Row {
+                            IconButton(onClick = { pinVisible = !pinVisible }) {
+                                Icon(
+                                    imageVector = if (pinVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (pinVisible) "Hide PIN" else "Show PIN",
+                                )
+                            }
+                            IconButton(onClick = {
+                                parentPin = generateParentPin()
+                                error = null
+                            }) {
+                                Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Auto-generate PIN")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    isError = error != null && error.orEmpty().contains("PIN", ignoreCase = true),
+                    supportingText = error?.takeIf { it.contains("PIN", ignoreCase = true) }?.let { msg -> { Text(msg) } }
+                        ?: { Text("Required with Student ID to unlock Parent Portal.") },
+                    visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("student_parent_pin_input"),
+                )
+                OutlinedTextField(
+                    value = teacherRemarks,
+                    onValueChange = { teacherRemarks = it.take(500) },
+                    label = { Text("Teacher Remarks / Performance Notes") },
+                    placeholder = { Text("e.g. Very attentive in class. Focus on Chapter 4.") },
+                    leadingIcon = { Icon(Icons.Rounded.Notes, contentDescription = null) },
+                    minLines = 2,
+                    maxLines = 4,
+                    supportingText = { Text("Visible live to parents in the Parent Portal.") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("student_remarks_input"),
                 )
                 OutlinedTextField(
                     value = phone,
@@ -750,7 +850,12 @@ private fun StudentEditorDialog(
                 onClick = {
                     val total = totalText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                     val paid = paidText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                    onSave(name, customId, selected.toSet(), phone, total, paid, dueDate) { error = it }
+                    val cleanPin = sanitizeParentPin(parentPin)
+                    if (!isValidParentPin(cleanPin)) {
+                        error = "Parent Access PIN must be 4 to 6 digits."
+                        return@Button
+                    }
+                    onSave(name, customId, cleanPin, teacherRemarks, selected.toSet(), phone, total, paid, dueDate) { error = it }
                 },
                 modifier = Modifier.testTag("save_student_button"),
             ) {

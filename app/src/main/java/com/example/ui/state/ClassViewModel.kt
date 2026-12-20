@@ -15,6 +15,7 @@ import com.example.data.ClassRepository
 import com.example.data.CloudParentReport
 import com.example.data.DEFAULT_CLASS_NAME
 import com.example.data.FirestoreSyncManager
+import com.example.data.ParentReportStreamEvent
 import com.example.data.StandardItem
 import com.example.data.StudentItem
 import com.example.data.SubjectItem
@@ -23,10 +24,14 @@ import com.example.data.TestRecordItem
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
 import com.example.data.UserRole
+import com.example.data.computeParentAccessKey
 import com.example.data.formatFeeAmount
+import com.example.data.isValidParentPin
 import com.example.data.normalizeCustomId
+import com.example.data.sanitizeParentPin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,6 +40,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -73,6 +79,9 @@ class ClassViewModel(
 
     private val _isMigrating = MutableStateFlow(false)
     val isMigrating: StateFlow<Boolean> = _isMigrating.asStateFlow()
+
+    private val _lastMigrationSummary = MutableStateFlow<String?>(null)
+    val lastMigrationSummary: StateFlow<String?> = _lastMigrationSummary.asStateFlow()
 
     private val _syncError = MutableStateFlow<String?>(null)
     val syncError: StateFlow<String?> = _syncError.asStateFlow()
@@ -211,11 +220,15 @@ class ClassViewModel(
         _syncError.value = null
     }
 
-    fun syncAllNow() {
+    fun migrateLocalDataToCloud() {
+        syncAllNow(isExplicitMigration = true)
+    }
+
+    fun syncAllNow(isExplicitMigration: Boolean = false) {
         val uid = _cloudUserId.value
         val sm = syncManager
         if (uid == null || sm == null) {
-            emitMessage("Sign in with Google first to sync to Cloud.")
+            emitMessage("Sign in with Google first to migrate & sync data to Cloud.")
             return
         }
         viewModelScope.launch {
@@ -256,7 +269,13 @@ class ClassViewModel(
                         onError = { _syncError.value = it },
                     )
                 }
-                emitMessage("Synced ${students.size} student${if (students.size == 1) "" else "s"} to Cloud ✔")
+                val summary = if (isExplicitMigration) {
+                    "Migrated ${standards.size} class${if (standards.size == 1) "" else "es"}, ${students.size} student${if (students.size == 1) "" else "s"}, ${sheets.size} attendance & ${tests.size} test${if (tests.size == 1) "" else "s"} to Cloud ✔"
+                } else {
+                    "Synced ${students.size} student${if (students.size == 1) "" else "s"} to Cloud ✔"
+                }
+                _lastMigrationSummary.value = summary
+                emitMessage(summary)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -268,9 +287,16 @@ class ClassViewModel(
         }
     }
 
-    suspend fun fetchCloudParentReport(rawCustomId: String): Result<CloudParentReport?> {
+    suspend fun fetchCloudParentReport(rawCustomId: String, rawPin: String): Result<CloudParentReport?> {
         val sm = syncManager ?: return Result.failure(IllegalStateException("Cloud sync unavailable."))
-        return sm.fetchParentReport(rawCustomId)
+        return sm.fetchParentReport(rawCustomId, rawPin)
+    }
+
+    fun observeCloudParentReport(rawCustomId: String, rawPin: String): Flow<ParentReportStreamEvent> {
+        val sm = syncManager ?: return flow {
+            emit(ParentReportStreamEvent.Error("Cloud sync unavailable.", isOffline = true))
+        }
+        return sm.observeParentReport(rawCustomId, rawPin)
     }
 
     // ---- Role Session & Owner PIN ----
@@ -297,11 +323,13 @@ class ClassViewModel(
         }
     }
 
-    fun findStudentByCustomId(rawId: String): StudentItem? {
+    fun findStudentByCustomIdAndPin(rawId: String, rawPin: String): StudentItem? {
         val target = normalizeCustomId(rawId)
-        if (target.isEmpty()) return null
+        val cleanPin = sanitizeParentPin(rawPin)
+        if (target.isEmpty() || !isValidParentPin(cleanPin)) return null
         return dataState.value.students.firstOrNull {
-            normalizeCustomId(it.customId) == target
+            normalizeCustomId(it.customId) == target &&
+                sanitizeParentPin(it.parentPin) == cleanPin
         }
     }
 
@@ -431,7 +459,9 @@ class ClassViewModel(
                     stdSubjects.forEach { sm.deleteSubject(uid, it.id) }
                     stdStudents.forEach { stu ->
                         sm.deleteStudent(uid, stu.id)
-                        if (stu.customId.isNotBlank()) sm.deleteParentReport(stu.customId)
+                        if (stu.customId.isNotBlank() && isValidParentPin(stu.parentPin)) {
+                            sm.deleteParentReport(stu.customId, stu.parentPin)
+                        }
                     }
                     stdSheets.forEach { sm.deleteAttendance(uid, it.id) }
                     stdTests.forEach { sm.deleteTest(uid, it.id) }
@@ -533,6 +563,8 @@ class ClassViewModel(
         paidFees: Double = 0.0,
         feeDueDate: String = "",
         customId: String = "",
+        parentPin: String = "",
+        teacherRemarks: String = "",
         onError: (String?) -> Unit = {},
     ) {
         val trimmed = name.trim()
@@ -550,6 +582,11 @@ class ClassViewModel(
             onError("Student ID \"$normId\" is already used.")
             return
         }
+        val cleanPin = sanitizeParentPin(parentPin)
+        if (cleanPin.isNotBlank() && !isValidParentPin(cleanPin)) {
+            onError("Parent Access PIN must be 4 to 6 digits.")
+            return
+        }
         onError(null)
         val nextRoll = (existing.maxOfOrNull { it.rollOrder } ?: 0) + 1
         viewModelScope.launch {
@@ -563,6 +600,8 @@ class ClassViewModel(
                 paidFees = paidFees,
                 feeDueDate = feeDueDate,
                 customId = normId,
+                parentPin = cleanPin,
+                teacherRemarks = teacherRemarks,
                 userId = currentUserId,
             )
             val assignedId = res.getOrNull()
@@ -626,6 +665,8 @@ class ClassViewModel(
         paidFees: Double,
         feeDueDate: String,
         customId: String = student.customId,
+        parentPin: String = student.parentPin,
+        teacherRemarks: String = student.teacherRemarks,
         onError: (String?) -> Unit = {},
     ) {
         val trimmed = newName.trim()
@@ -650,7 +691,12 @@ class ClassViewModel(
             onError("Student ID \"$normId\" is already used by another student.")
             return
         }
-        val oldCustomId = normalizeCustomId(student.customId)
+        val cleanPin = sanitizeParentPin(parentPin)
+        if (cleanPin.isNotBlank() && !isValidParentPin(cleanPin)) {
+            onError("Parent Access PIN must be 4 to 6 digits.")
+            return
+        }
+        val oldAccessKey = computeParentAccessKey(student.customId, student.parentPin)
         onError(null)
         viewModelScope.launch {
             val res = repository.updateStudent(
@@ -662,15 +708,17 @@ class ClassViewModel(
                 paidFees = paidFees,
                 feeDueDate = feeDueDate,
                 customId = normId,
+                parentPin = cleanPin,
+                teacherRemarks = teacherRemarks,
                 userId = currentUserId,
             )
             if (res.isSuccess) {
                 launchCloud { uid, sm ->
                     val updated = repository.localDao.getStudentById(currentUserId, student.id)
                     if (updated != null) {
-                        val newCustomId = normalizeCustomId(updated.customId)
-                        if (oldCustomId.isNotBlank() && oldCustomId != newCustomId) {
-                            sm.deleteParentReport(oldCustomId)
+                        val newAccessKey = computeParentAccessKey(updated.customId, updated.parentPin)
+                        if (oldAccessKey.isNotBlank() && oldAccessKey != newAccessKey) {
+                            sm.deleteParentReportByKey(oldAccessKey)
                         }
                         sm.pushStudent(uid, updated)
                         syncSingleParentReport(uid, sm, updated)
@@ -776,7 +824,9 @@ class ClassViewModel(
             if (res.isSuccess) {
                 launchCloud { uid, sm ->
                     sm.deleteStudent(uid, student.id)
-                    if (student.customId.isNotBlank()) sm.deleteParentReport(student.customId)
+                    if (student.customId.isNotBlank() && isValidParentPin(student.parentPin)) {
+                        sm.deleteParentReport(student.customId, student.parentPin)
+                    }
                     val dao = repository.localDao
                     affectedSheetIds.forEach { sid -> dao.getAttendanceById(currentUserId, sid)?.let { sm.pushAttendance(uid, it) } }
                     affectedTestIds.forEach { tid -> dao.getTestById(currentUserId, tid)?.let { sm.pushTest(uid, it) } }
@@ -934,7 +984,9 @@ class ClassViewModel(
                     oldSnapshot.subjects.forEach { sm.deleteSubject(uid, it.id) }
                     oldSnapshot.students.forEach { stu ->
                         sm.deleteStudent(uid, stu.id)
-                        if (stu.customId.isNotBlank()) sm.deleteParentReport(stu.customId)
+                        if (stu.customId.isNotBlank() && isValidParentPin(stu.parentPin)) {
+                            sm.deleteParentReport(stu.customId, stu.parentPin)
+                        }
                     }
                     oldSnapshot.attendanceSheets.forEach { sm.deleteAttendance(uid, it.id) }
                     oldSnapshot.tests.forEach { sm.deleteTest(uid, it.id) }
@@ -998,7 +1050,7 @@ class ClassViewModel(
     }
 
     private suspend fun syncSingleParentReport(uid: String, sm: FirestoreSyncManager, student: CachedStudentEntity) {
-        if (student.customId.isBlank()) return
+        if (student.customId.isBlank() || !isValidParentPin(student.parentPin)) return
         val dao = repository.localDao
         val schoolName = dao.getProfile(currentUserId)?.schoolName?.ifBlank { DEFAULT_CLASS_NAME } ?: DEFAULT_CLASS_NAME
         val stdName = dao.getStandardById(currentUserId, student.standardId)?.name.orEmpty()
@@ -1032,6 +1084,8 @@ class ClassViewModel(
         paidFees = paidFees,
         feeDueDate = feeDueDate,
         customId = customId,
+        parentPin = parentPin,
+        teacherRemarks = teacherRemarks,
     )
     private fun CachedAttendanceEntity.toDomain() = AttendanceSheetItem(
         id = id,

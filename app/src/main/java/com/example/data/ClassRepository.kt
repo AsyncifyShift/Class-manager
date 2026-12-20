@@ -78,6 +78,8 @@ class ClassRepository(
                     paidFees = it.paidFees,
                     feeDueDate = it.feeDueDate,
                     customId = it.customId,
+                    parentPin = it.parentPin,
+                    teacherRemarks = it.teacherRemarks,
                 )
             }
         }
@@ -243,6 +245,8 @@ class ClassRepository(
                         paidFees = student.paidFees,
                         feeDueDate = student.feeDueDate,
                         customId = student.customId,
+                        parentPin = student.parentPin,
+                        teacherRemarks = student.teacherRemarks,
                     )
                 }
             if (updatedStudents.isNotEmpty()) {
@@ -289,6 +293,8 @@ class ClassRepository(
                                 paidFees = student.paidFees,
                                 feeDueDate = student.feeDueDate,
                                 customId = student.customId,
+                                parentPin = student.parentPin,
+                                teacherRemarks = student.teacherRemarks,
                             )
                         )
                     }
@@ -321,6 +327,8 @@ class ClassRepository(
                     paidFees = student.paidFees,
                     feeDueDate = student.feeDueDate,
                     customId = student.customId,
+                    parentPin = student.parentPin,
+                    teacherRemarks = student.teacherRemarks,
                 )
             }
         if (updatedStudents.isNotEmpty()) {
@@ -343,15 +351,20 @@ class ClassRepository(
         val standardNameCache = mutableMapOf<String, String>()
         for (stu in allStudents) {
             val normalized = normalizeCustomId(stu.customId)
-            if (normalized.isBlank()) {
+            val newCustomId = if (normalized.isBlank()) {
                 val stdName = standardNameCache.getOrPut(stu.standardId) {
                     dao.getStandardById(userId, stu.standardId)?.name.orEmpty()
                 }
-                val newId = generateUniqueCustomId(stdName, stu.rollOrder, taken)
-                taken.add(newId)
-                toUpdate.add(stu.copy(customId = newId))
-            } else if (normalized != stu.customId) {
-                toUpdate.add(stu.copy(customId = normalized))
+                val generated = generateUniqueCustomId(stdName, stu.rollOrder, taken)
+                taken.add(generated)
+                generated
+            } else {
+                normalized
+            }
+            val cleanPin = sanitizeParentPin(stu.parentPin)
+            val newPin = if (isValidParentPin(cleanPin)) cleanPin else generateParentPin()
+            if (newCustomId != stu.customId || newPin != stu.parentPin) {
+                toUpdate.add(stu.copy(customId = newCustomId, parentPin = newPin))
             }
         }
         if (toUpdate.isNotEmpty()) {
@@ -370,6 +383,8 @@ class ClassRepository(
         paidFees: Double = 0.0,
         feeDueDate: String = "",
         customId: String = "",
+        parentPin: String = "",
+        teacherRemarks: String = "",
         userId: String = LOCAL_USER_ID,
     ): Result<String> {
         val clean = name.trim().take(100)
@@ -379,6 +394,13 @@ class ClassRepository(
         val cleanPhone = sanitizePhoneInput(parentPhone).trim()
         val cleanTotal = totalFees.coerceAtLeast(0.0)
         val cleanPaid = paidFees.coerceAtLeast(0.0)
+        val rawPin = sanitizeParentPin(parentPin)
+        val finalPin = when {
+            rawPin.isBlank() -> generateParentPin()
+            isValidParentPin(rawPin) -> rawPin
+            else -> return Result.failure(IllegalArgumentException("Parent Access PIN must be 4 to 6 digits."))
+        }
+        val cleanRemarks = teacherRemarks.trim().take(500)
         return runLocalWriteResult {
             val existingAll = dao.getAllStudents(userId)
             val takenIds = existingAll.map { normalizeCustomId(it.customId) }.filter { it.isNotBlank() }.toSet()
@@ -406,6 +428,8 @@ class ClassRepository(
                         paidFees = cleanPaid,
                         feeDueDate = feeDueDate.trim().take(30),
                         customId = finalCustomId,
+                        parentPin = finalPin,
+                        teacherRemarks = cleanRemarks,
                     )
                 )
             )
@@ -469,6 +493,7 @@ class ClassRepository(
                                     rollOrder = currentRoll,
                                     parentPhone = parsedPhone,
                                     customId = finalCustomId,
+                                    parentPin = generateParentPin(),
                                 )
                             )
                         }
@@ -491,6 +516,8 @@ class ClassRepository(
                             paidFees = it.paidFees,
                             feeDueDate = it.feeDueDate,
                             customId = it.customId,
+                            parentPin = it.parentPin,
+                            teacherRemarks = it.teacherRemarks,
                         )
                     }
                 )
@@ -531,6 +558,8 @@ class ClassRepository(
         paidFees: Double,
         feeDueDate: String,
         customId: String? = null,
+        parentPin: String? = null,
+        teacherRemarks: String? = null,
         userId: String = LOCAL_USER_ID,
     ): Result<Unit> {
         val clean = newName.trim().take(100)
@@ -558,6 +587,17 @@ class ClassRepository(
             } else {
                 existing.customId
             }
+            val finalPin = if (parentPin != null) {
+                val cleanPin = sanitizeParentPin(parentPin)
+                when {
+                    cleanPin.isBlank() -> if (isValidParentPin(existing.parentPin)) existing.parentPin else generateParentPin()
+                    isValidParentPin(cleanPin) -> cleanPin
+                    else -> throw IllegalArgumentException("Parent Access PIN must be 4 to 6 digits.")
+                }
+            } else {
+                if (isValidParentPin(existing.parentPin)) existing.parentPin else generateParentPin()
+            }
+            val finalRemarks = teacherRemarks?.trim()?.take(500) ?: existing.teacherRemarks
             dao.upsertStudents(
                 listOf(
                     existing.copy(
@@ -568,6 +608,8 @@ class ClassRepository(
                         paidFees = paidFees.coerceAtLeast(0.0),
                         feeDueDate = feeDueDate.trim().take(30),
                         customId = finalCustomId,
+                        parentPin = finalPin,
+                        teacherRemarks = finalRemarks,
                     )
                 )
             )
@@ -640,6 +682,8 @@ class ClassRepository(
                 paidFees = s.paidFees,
                 feeDueDate = if (cleanDue.isNotEmpty() || !onlyUnset) cleanDue else s.feeDueDate,
                 customId = s.customId,
+                parentPin = s.parentPin,
+                teacherRemarks = s.teacherRemarks,
             )
         }
         if (updated.isNotEmpty()) {
@@ -903,6 +947,8 @@ class ClassRepository(
                     put("paidFees", s.paidFees)
                     put("feeDueDate", s.feeDueDate)
                     put("customId", s.customId)
+                    put("parentPin", s.parentPin)
+                    put("teacherRemarks", s.teacherRemarks)
                 })
             }
         })
@@ -1012,6 +1058,8 @@ class ClassRepository(
                     } else {
                         generateUniqueCustomId(importedStdNames[stdId].orEmpty(), rollOrder, takenIds)
                     }
+                    val rawPin = sanitizeParentPin(obj.optString("parentPin", ""))
+                    val finalPin = if (isValidParentPin(rawPin)) rawPin else generateParentPin()
                     takenIds.add(finalCustomId)
                     add(
                         CachedStudentEntity(
@@ -1026,6 +1074,8 @@ class ClassRepository(
                             paidFees = obj.optDouble("paidFees", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
                             feeDueDate = obj.optString("feeDueDate", "").trim().take(30),
                             customId = finalCustomId,
+                            parentPin = finalPin,
+                            teacherRemarks = obj.optString("teacherRemarks", "").trim().take(500),
                         )
                     )
                 }

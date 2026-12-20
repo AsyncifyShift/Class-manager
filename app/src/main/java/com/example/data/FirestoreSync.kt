@@ -16,8 +16,11 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
@@ -77,8 +80,9 @@ fun handleFirestoreError(
 }
 
 /**
- * Non-PII read-only parent report returned from `/parentReports/{customId}`.
- * Contains zero parent phone numbers or emails.
+ * Non-PII read-only parent report returned from `/parentReports/{accessKey}`.
+ * Keyed by SHA-256("NORMALIZED_CUSTOM_ID:PIN").
+ * Contains zero parent phone numbers, emails, or plaintext PINs.
  */
 @Keep
 @IgnoreExtraProperties
@@ -90,9 +94,16 @@ data class CloudParentReport(
     val totalFees: Double = 0.0,
     val paidFees: Double = 0.0,
     val feeDueDate: String = "",
+    val teacherRemarks: String = "",
     val attendanceEntries: List<CloudParentAttendanceEntry> = emptyList(),
     val testEntries: List<CloudParentTestEntry> = emptyList(),
 )
+
+sealed interface ParentReportStreamEvent {
+    data class Loaded(val report: CloudParentReport) : ParentReportStreamEvent
+    data object NotFound : ParentReportStreamEvent
+    data class Error(val message: String, val isOffline: Boolean) : ParentReportStreamEvent
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -206,6 +217,8 @@ class FirestoreSyncManager(
                             paidFees = it.paidFees,
                             feeDueDate = it.feeDueDate,
                             customId = it.customId,
+                            parentPin = it.parentPin,
+                            teacherRemarks = it.teacherRemarks,
                         )
                     },
                     sheets = localSheets.map {
@@ -359,6 +372,8 @@ class FirestoreSyncManager(
                             paidFees = (data["paidFees"] as? Number)?.toDouble() ?: 0.0,
                             feeDueDate = (data["feeDueDate"] as? String).orEmpty(),
                             customId = normalizeCustomId((data["customId"] as? String).orEmpty()),
+                            parentPin = sanitizeParentPin((data["parentPin"] as? String).orEmpty()),
+                            teacherRemarks = (data["teacherRemarks"] as? String).orEmpty(),
                         )
                     }
                     dao.replaceStudents(localUserId, items)
@@ -530,8 +545,10 @@ class FirestoreSyncManager(
     suspend fun deleteSubject(uid: String, id: String): Result<Unit> =
         deleteDoc(userRoot(uid).collection("subjects").document(id))
 
-    suspend fun pushStudent(uid: String, entity: CachedStudentEntity): Result<Unit> =
-        upsertPreservingCreatedAt(
+    suspend fun pushStudent(uid: String, entity: CachedStudentEntity): Result<Unit> {
+        val cleanPin = sanitizeParentPin(entity.parentPin).let { if (isValidParentPin(it)) it else "" }
+        val cleanRemarks = entity.teacherRemarks.trim().take(500)
+        return upsertPreservingCreatedAt(
             docRef = userRoot(uid).collection("students").document(entity.id),
             createFields = mapOf(
                 "userId" to uid,
@@ -544,6 +561,8 @@ class FirestoreSyncManager(
                 "paidFees" to entity.paidFees.coerceAtLeast(0.0),
                 "feeDueDate" to entity.feeDueDate.trim().take(40),
                 "customId" to normalizeCustomId(entity.customId),
+                "parentPin" to cleanPin,
+                "teacherRemarks" to cleanRemarks,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             ),
@@ -557,9 +576,12 @@ class FirestoreSyncManager(
                 "paidFees" to entity.paidFees.coerceAtLeast(0.0),
                 "feeDueDate" to entity.feeDueDate.trim().take(40),
                 "customId" to normalizeCustomId(entity.customId),
+                "parentPin" to cleanPin,
+                "teacherRemarks" to cleanRemarks,
                 "updatedAt" to FieldValue.serverTimestamp(),
             ),
         )
+    }
 
     suspend fun deleteStudent(uid: String, id: String): Result<Unit> =
         deleteDoc(userRoot(uid).collection("students").document(id))
@@ -634,7 +656,8 @@ class FirestoreSyncManager(
         tests: List<TestRecordItem>,
     ): Result<Unit> {
         val normId = normalizeCustomId(student.customId)
-        if (normId.isBlank()) return Result.success(Unit)
+        val accessKey = computeParentAccessKey(normId, student.parentPin)
+        if (normId.isBlank() || accessKey.isBlank()) return Result.success(Unit)
         val attEntries = sheets
             .sortedWith(compareByDescending<AttendanceSheetItem> { it.date }.thenByDescending { it.updatedAtMillis })
             .take(300)
@@ -689,8 +712,9 @@ class FirestoreSyncManager(
                 )
             }
 
-        val docRef = db.collection("parentReports").document(normId)
+        val docRef = db.collection("parentReports").document(accessKey)
         val cleanSchool = schoolName.trim().ifEmpty { DEFAULT_CLASS_NAME }.take(120)
+        val cleanRemarks = student.teacherRemarks.trim().take(500)
         return upsertPreservingCreatedAt(
             docRef = docRef,
             createFields = mapOf(
@@ -702,6 +726,7 @@ class FirestoreSyncManager(
                 "totalFees" to student.totalFees.coerceAtLeast(0.0),
                 "paidFees" to student.paidFees.coerceAtLeast(0.0),
                 "feeDueDate" to student.feeDueDate.trim().take(40),
+                "teacherRemarks" to cleanRemarks,
                 "attendanceEntries" to attEntries,
                 "testEntries" to testEntries,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -715,6 +740,7 @@ class FirestoreSyncManager(
                 "totalFees" to student.totalFees.coerceAtLeast(0.0),
                 "paidFees" to student.paidFees.coerceAtLeast(0.0),
                 "feeDueDate" to student.feeDueDate.trim().take(40),
+                "teacherRemarks" to cleanRemarks,
                 "attendanceEntries" to attEntries,
                 "testEntries" to testEntries,
                 "updatedAt" to FieldValue.serverTimestamp(),
@@ -722,10 +748,15 @@ class FirestoreSyncManager(
         )
     }
 
-    suspend fun deleteParentReport(customId: String): Result<Unit> {
-        val norm = normalizeCustomId(customId)
-        if (norm.isBlank()) return Result.success(Unit)
-        return deleteDoc(db.collection("parentReports").document(norm))
+    suspend fun deleteParentReportByKey(accessKey: String): Result<Unit> {
+        if (accessKey.length != 64) return Result.success(Unit)
+        return deleteDoc(db.collection("parentReports").document(accessKey))
+    }
+
+    suspend fun deleteParentReport(customId: String, parentPin: String): Result<Unit> {
+        val key = computeParentAccessKey(customId, parentPin)
+        if (key.isBlank()) return Result.success(Unit)
+        return deleteParentReportByKey(key)
     }
 
     suspend fun syncAllParentReports(
@@ -742,7 +773,7 @@ class FirestoreSyncManager(
         val sheetsByStd = sheets.groupBy { it.standardId }
         val testsByStd = tests.groupBy { it.standardId }
         for (stu in students) {
-            if (stu.customId.isBlank()) continue
+            if (stu.customId.isBlank() || !isValidParentPin(stu.parentPin)) continue
             syncParentReport(
                 uid = uid,
                 schoolName = schoolName,
@@ -755,63 +786,106 @@ class FirestoreSyncManager(
         }
     }
 
-    suspend fun fetchParentReport(rawCustomId: String): Result<CloudParentReport?> {
+    suspend fun fetchParentReport(rawCustomId: String, rawPin: String): Result<CloudParentReport?> {
         val normId = normalizeCustomId(rawCustomId)
-        if (normId.isBlank()) return Result.success(null)
-        val path = "parentReports/$normId"
+        val accessKey = computeParentAccessKey(normId, rawPin)
+        if (normId.isBlank() || accessKey.isBlank()) return Result.success(null)
+        val path = "parentReports/$accessKey"
         return try {
             requireUid()
-            val snap = db.collection("parentReports").document(normId).get().await()
-            if (!snap.exists()) return Result.success(null)
-            val data = snap.data ?: return Result.success(null)
-            val attRaw = (data["attendanceEntries"] as? List<*>)?.mapNotNull { entry ->
-                val m = entry as? Map<*, *> ?: return@mapNotNull null
-                CloudParentAttendanceEntry(
-                    title = (m["title"] as? String).orEmpty(),
-                    subjectName = (m["subjectName"] as? String).orEmpty(),
-                    date = (m["date"] as? String).orEmpty(),
-                    status = (m["status"] as? String).orEmpty(),
-                )
-            }.orEmpty()
-            val testRaw = (data["testEntries"] as? List<*>)?.mapNotNull { entry ->
-                val m = entry as? Map<*, *> ?: return@mapNotNull null
-                val rowsRaw = (m["rows"] as? List<*>)?.mapNotNull { row ->
-                    val rm = row as? Map<*, *> ?: return@mapNotNull null
-                    CloudParentMarkRow(
-                        subjectName = (rm["subjectName"] as? String).orEmpty(),
-                        displayScore = (rm["displayScore"] as? String).orEmpty(),
-                        maxMarks = (rm["maxMarks"] as? Number)?.toInt() ?: 0,
-                        percent = (rm["percent"] as? Number)?.toDouble(),
-                        gradeName = (rm["gradeName"] as? String).orEmpty().ifBlank { MarkGrade.EMPTY.name },
-                    )
-                }.orEmpty()
-                CloudParentTestEntry(
-                    testName = (m["testName"] as? String).orEmpty(),
-                    date = (m["date"] as? String).orEmpty(),
-                    totalObtained = (m["totalObtained"] as? Number)?.toDouble() ?: 0.0,
-                    totalMax = (m["totalMax"] as? Number)?.toInt() ?: 0,
-                    rows = rowsRaw,
-                )
-            }.orEmpty()
-            Result.success(
-                CloudParentReport(
-                    customId = (data["customId"] as? String).orEmpty().ifBlank { normId },
-                    studentName = (data["studentName"] as? String).orEmpty(),
-                    standardName = (data["standardName"] as? String).orEmpty(),
-                    schoolName = (data["schoolName"] as? String).orEmpty().ifBlank { DEFAULT_CLASS_NAME },
-                    totalFees = (data["totalFees"] as? Number)?.toDouble() ?: 0.0,
-                    paidFees = (data["paidFees"] as? Number)?.toDouble() ?: 0.0,
-                    feeDueDate = (data["feeDueDate"] as? String).orEmpty(),
-                    attendanceEntries = attRaw,
-                    testEntries = testRaw,
-                )
-            )
+            val snap = db.collection("parentReports").document(accessKey).get().await()
+            Result.success(snap.toCloudParentReport(normId))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Real-time Firestore listener (`snapshots()`) for the Parent Portal.
+     * Automatically emits updates whenever the owner edits marks, attendance, fees, or teacher remarks.
+     */
+    fun observeParentReport(rawCustomId: String, rawPin: String): Flow<ParentReportStreamEvent> {
+        val normId = normalizeCustomId(rawCustomId)
+        val accessKey = computeParentAccessKey(normId, rawPin)
+        if (normId.isBlank() || accessKey.isBlank()) {
+            return flow { emit(ParentReportStreamEvent.NotFound) }
+        }
+        val path = "parentReports/$accessKey"
+        return db.collection("parentReports").document(accessKey)
+            .snapshots()
+            .map { snap ->
+                val report = snap.toCloudParentReport(normId)
+                if (report != null) ParentReportStreamEvent.Loaded(report)
+                else ParentReportStreamEvent.NotFound
+            }
+            .catch { error ->
+                val fsErr = extractFirestoreError(error)
+                if (fsErr == null && error is CancellationException) throw error
+                val cause = fsErr ?: error
+                handleFirestoreError(cause, OperationType.GET, path)
+                val isOffline = isNetworkOrOfflineError(cause)
+                val friendly = if (isOffline) {
+                    "Offline — showing last synced report. Will update automatically when reconnected."
+                } else {
+                    "Could not refresh report right now."
+                }
+                emit(ParentReportStreamEvent.Error(friendly, isOffline))
+            }
+    }
+
+    private fun DocumentSnapshot.toCloudParentReport(fallbackCustomId: String): CloudParentReport? {
+        if (!exists()) return null
+        val data = data ?: return null
+        val attRaw = (data["attendanceEntries"] as? List<*>)?.mapNotNull { entry ->
+            val m = entry as? Map<*, *> ?: return@mapNotNull null
+            CloudParentAttendanceEntry(
+                title = (m["title"] as? String).orEmpty(),
+                subjectName = (m["subjectName"] as? String).orEmpty(),
+                date = (m["date"] as? String).orEmpty(),
+                status = (m["status"] as? String).orEmpty(),
+            )
+        }.orEmpty()
+        val testRaw = (data["testEntries"] as? List<*>)?.mapNotNull { entry ->
+            val m = entry as? Map<*, *> ?: return@mapNotNull null
+            val rowsRaw = (m["rows"] as? List<*>)?.mapNotNull { row ->
+                val rm = row as? Map<*, *> ?: return@mapNotNull null
+                CloudParentMarkRow(
+                    subjectName = (rm["subjectName"] as? String).orEmpty(),
+                    displayScore = (rm["displayScore"] as? String).orEmpty(),
+                    maxMarks = (rm["maxMarks"] as? Number)?.toInt() ?: 0,
+                    percent = (rm["percent"] as? Number)?.toDouble(),
+                    gradeName = (rm["gradeName"] as? String).orEmpty().ifBlank { MarkGrade.EMPTY.name },
+                )
+            }.orEmpty()
+            CloudParentTestEntry(
+                testName = (m["testName"] as? String).orEmpty(),
+                date = (m["date"] as? String).orEmpty(),
+                totalObtained = (m["totalObtained"] as? Number)?.toDouble() ?: 0.0,
+                totalMax = (m["totalMax"] as? Number)?.toInt() ?: 0,
+                rows = rowsRaw,
+            )
+        }.orEmpty()
+        return CloudParentReport(
+            customId = (data["customId"] as? String).orEmpty().ifBlank { fallbackCustomId },
+            studentName = (data["studentName"] as? String).orEmpty(),
+            standardName = (data["standardName"] as? String).orEmpty(),
+            schoolName = (data["schoolName"] as? String).orEmpty().ifBlank { DEFAULT_CLASS_NAME },
+            totalFees = (data["totalFees"] as? Number)?.toDouble() ?: 0.0,
+            paidFees = (data["paidFees"] as? Number)?.toDouble() ?: 0.0,
+            feeDueDate = (data["feeDueDate"] as? String).orEmpty(),
+            teacherRemarks = (data["teacherRemarks"] as? String).orEmpty(),
+            attendanceEntries = attRaw,
+            testEntries = testRaw,
+        )
+    }
+
+    private fun isNetworkOrOfflineError(error: Throwable?): Boolean {
+        val code = (error as? FirebaseFirestoreException)?.code
+        return code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+            code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
     }
 
     // ---- Helper Methods ----

@@ -92,6 +92,7 @@ fun HomeScreen(
     cloudSynced: Boolean = false,
     isMigrating: Boolean = false,
     syncError: String? = null,
+    onMigrateLocalToCloud: () -> Unit = {},
     onToggleTheme: () -> Unit,
     onSwitchAccount: () -> Unit,
     onOpenProfile: () -> Unit,
@@ -308,6 +309,54 @@ fun HomeScreen(
                         standardCount = snapshot.standards.size,
                         onClick = onOpenFeesOverview,
                     )
+                }
+
+                // One-Click Cloud Migration Banner (when signed in or local data exists and sync isn't active yet)
+                if ((snapshot.standards.isNotEmpty() || snapshot.students.isNotEmpty()) && (!cloudSynced || syncError != null)) {
+                    item(key = "cloud_migrate_banner", contentType = "migrate_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable(enabled = !isMigrating) {
+                                    if (isCloudSignedIn) onMigrateLocalToCloud() else onOpenProfile()
+                                }
+                                .testTag("home_migrate_cloud_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudSync,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isCloudSignedIn) "Migrate Local Data to Cloud" else "Back up your data to Cloud",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = if (isCloudSignedIn) {
+                                            "Tap to push all classes, students, marks, attendance & parent PINs to Firestore."
+                                        } else {
+                                            "Open Settings to sign in with Google and sync across devices."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 item(key = "section_label", contentType = "section_label") {
