@@ -13,6 +13,8 @@ import com.example.data.TeacherProfileItem
 import com.example.data.TestRecordItem
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
+import com.example.data.UserRole
+import com.example.data.normalizeCustomId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +50,10 @@ class ClassViewModel(
     private val _selectedStandardId = MutableStateFlow<String?>(null)
     val selectedStandardId: StateFlow<String?> = _selectedStandardId.asStateFlow()
 
+    val hasOwnerPin = themePrefs.hasOwnerPin
+    val savedRole = themePrefs.savedRole
+    val savedParentStudentId = themePrefs.savedParentStudentId
+
     val dataState: StateFlow<ClassDataSnapshot> = combine(
         repository.observeCachedProfile(currentUserId),
         repository.observeCachedStandards(currentUserId),
@@ -82,6 +88,8 @@ class ClassViewModel(
             if (boot.isFailure) {
                 Log.w(TAG, "Local bootstrap failed", boot.exceptionOrNull())
                 emitMessage("Could not prepare local storage.")
+            } else {
+                repository.ensureStudentCustomIds(currentUserId)
             }
         }
     }
@@ -92,6 +100,38 @@ class ClassViewModel(
 
     fun openStandard(standardId: String?) {
         _selectedStandardId.value = standardId
+    }
+
+    // ---- Role Session & Owner PIN ----
+
+    suspend fun verifyOwnerPin(pin: String): Boolean = themePrefs.verifyOwnerPin(pin)
+
+    fun setOwnerPin(pin: String?, onDone: (Boolean) -> Unit = {}) {
+        val clean = pin?.trim().orEmpty()
+        if (clean.isNotEmpty() && (clean.length < 4 || clean.length > 6 || !clean.all { it.isDigit() })) {
+            emitMessage("PIN must be 4 to 6 digits.")
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            themePrefs.setOwnerPin(clean.ifEmpty { null })
+            emitMessage(if (clean.isEmpty()) "Owner PIN removed" else "Owner PIN saved ✔")
+            onDone(true)
+        }
+    }
+
+    fun saveSession(role: UserRole, parentStudentId: String? = null) {
+        viewModelScope.launch {
+            themePrefs.setSession(role, parentStudentId)
+        }
+    }
+
+    fun findStudentByCustomId(rawId: String): StudentItem? {
+        val target = normalizeCustomId(rawId)
+        if (target.isEmpty()) return null
+        return dataState.value.students.firstOrNull {
+            normalizeCustomId(it.customId) == target
+        }
     }
 
     // ---- Theme & Profile ----
@@ -258,6 +298,7 @@ class ClassViewModel(
         totalFees: Double = 0.0,
         paidFees: Double = 0.0,
         feeDueDate: String = "",
+        customId: String = "",
         onError: (String?) -> Unit = {},
     ) {
         val trimmed = name.trim()
@@ -268,6 +309,11 @@ class ClassViewModel(
         val existing = dataState.value.students.filter { it.standardId == standardId }
         if (existing.any { it.name.equals(trimmed, ignoreCase = true) }) {
             onError("\"$trimmed\" is already in this standard.")
+            return
+        }
+        val normId = normalizeCustomId(customId)
+        if (normId.isNotBlank() && dataState.value.students.any { normalizeCustomId(it.customId) == normId }) {
+            onError("Student ID \"$normId\" is already used.")
             return
         }
         onError(null)
@@ -282,9 +328,11 @@ class ClassViewModel(
                 totalFees = totalFees,
                 paidFees = paidFees,
                 feeDueDate = feeDueDate,
+                customId = normId,
                 userId = currentUserId,
             )
-            if (res.isSuccess) emitMessage("Added $trimmed")
+            val assignedId = res.getOrNull()
+            if (assignedId != null) emitMessage("Added $trimmed • ID: $assignedId")
             else emitMessage("Could not add student: ${res.exceptionOrNull()?.localizedMessage}")
         }
     }
@@ -292,6 +340,7 @@ class ClassViewModel(
     fun bulkAddStudents(standardId: String, rawText: String, defaultSubjectIds: List<String>) {
         val existing = dataState.value.students.filter { it.standardId == standardId }
         val existingNames = existing.map { it.name }.toSet()
+        val stdName = dataState.value.standards.firstOrNull { it.id == standardId }?.name.orEmpty()
         val nextRoll = (existing.maxOfOrNull { it.rollOrder } ?: 0) + 1
         viewModelScope.launch {
             val res = repository.bulkAddStudents(
@@ -300,6 +349,7 @@ class ClassViewModel(
                 existingNames = existingNames,
                 defaultSubjectIds = defaultSubjectIds,
                 startingRollOrder = nextRoll,
+                standardName = stdName,
                 userId = currentUserId,
             )
             val result = res.getOrNull()
@@ -325,6 +375,7 @@ class ClassViewModel(
         totalFees: Double,
         paidFees: Double,
         feeDueDate: String,
+        customId: String = student.customId,
         onError: (String?) -> Unit = {},
     ) {
         val trimmed = newName.trim()
@@ -341,6 +392,14 @@ class ClassViewModel(
             onError("\"$trimmed\" already exists in this standard.")
             return
         }
+        val normId = normalizeCustomId(customId)
+        if (normId.isNotBlank() && dataState.value.students.any {
+                it.id != student.id && normalizeCustomId(it.customId) == normId
+            }
+        ) {
+            onError("Student ID \"$normId\" is already used by another student.")
+            return
+        }
         onError(null)
         viewModelScope.launch {
             val res = repository.updateStudent(
@@ -351,9 +410,10 @@ class ClassViewModel(
                 totalFees = totalFees,
                 paidFees = paidFees,
                 feeDueDate = feeDueDate,
+                customId = normId,
                 userId = currentUserId,
             )
-            emitMessage(if (res.isSuccess) "Updated $trimmed" else "Update failed")
+            emitMessage(if (res.isSuccess) "Updated $trimmed" else "Update failed: ${res.exceptionOrNull()?.localizedMessage}")
         }
     }
 

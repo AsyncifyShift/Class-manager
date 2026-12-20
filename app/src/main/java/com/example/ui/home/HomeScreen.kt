@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Book
@@ -84,6 +85,7 @@ fun HomeScreen(
     currentThemeMode: ThemeMode,
     isDarkNow: Boolean,
     onToggleTheme: () -> Unit,
+    onSwitchAccount: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenFeesOverview: () -> Unit,
     onOpenStandard: (String) -> Unit,
@@ -188,6 +190,17 @@ fun HomeScreen(
                                 tint = Color.White,
                             )
                         }
+                        IconButton(
+                            onClick = onSwitchAccount,
+                            modifier = Modifier.testTag("switch_account_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = "Switch login or log out",
+                                tint = Color.White,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(2.dp))
                         Surface(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.22f),

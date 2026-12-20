@@ -75,6 +75,7 @@ class ClassRepository(
                     totalFees = it.totalFees,
                     paidFees = it.paidFees,
                     feeDueDate = it.feeDueDate,
+                    customId = it.customId,
                 )
             }
         }
@@ -237,6 +238,7 @@ class ClassRepository(
                         totalFees = student.totalFees,
                         paidFees = student.paidFees,
                         feeDueDate = student.feeDueDate,
+                        customId = student.customId,
                     )
                 }
             if (updatedStudents.isNotEmpty()) {
@@ -282,6 +284,7 @@ class ClassRepository(
                                 totalFees = student.totalFees,
                                 paidFees = student.paidFees,
                                 feeDueDate = student.feeDueDate,
+                                customId = student.customId,
                             )
                         )
                     }
@@ -313,6 +316,7 @@ class ClassRepository(
                     totalFees = student.totalFees,
                     paidFees = student.paidFees,
                     feeDueDate = student.feeDueDate,
+                    customId = student.customId,
                 )
             }
         if (updatedStudents.isNotEmpty()) {
@@ -321,6 +325,36 @@ class ClassRepository(
     }
 
     // ---- Student Mutations ----
+
+    suspend fun ensureStudentCustomIds(
+        userId: String = LOCAL_USER_ID,
+    ): Result<Int> = runLocalWriteResult {
+        val allStudents = dao.getAllStudents(userId)
+        if (allStudents.isEmpty()) return@runLocalWriteResult 0
+        val taken = allStudents
+            .map { normalizeCustomId(it.customId) }
+            .filter { it.isNotBlank() }
+            .toMutableSet()
+        val toUpdate = mutableListOf<CachedStudentEntity>()
+        val standardNameCache = mutableMapOf<String, String>()
+        for (stu in allStudents) {
+            val normalized = normalizeCustomId(stu.customId)
+            if (normalized.isBlank()) {
+                val stdName = standardNameCache.getOrPut(stu.standardId) {
+                    dao.getStandardById(userId, stu.standardId)?.name.orEmpty()
+                }
+                val newId = generateUniqueCustomId(stdName, stu.rollOrder, taken)
+                taken.add(newId)
+                toUpdate.add(stu.copy(customId = newId))
+            } else if (normalized != stu.customId) {
+                toUpdate.add(stu.copy(customId = normalized))
+            }
+        }
+        if (toUpdate.isNotEmpty()) {
+            dao.upsertStudents(toUpdate)
+        }
+        toUpdate.size
+    }
 
     suspend fun addStudent(
         standardId: String,
@@ -331,8 +365,9 @@ class ClassRepository(
         totalFees: Double = 0.0,
         paidFees: Double = 0.0,
         feeDueDate: String = "",
+        customId: String = "",
         userId: String = LOCAL_USER_ID,
-    ): Result<Unit> {
+    ): Result<String> {
         val clean = name.trim().take(100)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Student name cannot be empty."))
         val id = newDocId("stu")
@@ -340,7 +375,19 @@ class ClassRepository(
         val cleanPhone = sanitizePhoneInput(parentPhone).trim()
         val cleanTotal = totalFees.coerceAtLeast(0.0)
         val cleanPaid = paidFees.coerceAtLeast(0.0)
-        return runLocalWrite {
+        return runLocalWriteResult {
+            val existingAll = dao.getAllStudents(userId)
+            val takenIds = existingAll.map { normalizeCustomId(it.customId) }.filter { it.isNotBlank() }.toSet()
+            val requestedId = normalizeCustomId(customId)
+            val finalCustomId = if (requestedId.isNotBlank()) {
+                if (requestedId in takenIds) {
+                    throw IllegalArgumentException("Student ID \"$requestedId\" is already used by another student.")
+                }
+                requestedId
+            } else {
+                val stdName = dao.getStandardById(userId, standardId)?.name.orEmpty()
+                generateUniqueCustomId(stdName, rollOrder, takenIds)
+            }
             dao.upsertStudents(
                 listOf(
                     CachedStudentEntity(
@@ -354,9 +401,11 @@ class ClassRepository(
                         totalFees = cleanTotal,
                         paidFees = cleanPaid,
                         feeDueDate = feeDueDate.trim().take(30),
+                        customId = finalCustomId,
                     )
                 )
             )
+            finalCustomId
         }
     }
 
@@ -366,6 +415,7 @@ class ClassRepository(
         existingNames: Set<String>,
         defaultSubjectIds: List<String>,
         startingRollOrder: Int,
+        standardName: String = "",
         userId: String = LOCAL_USER_ID,
     ): Result<BulkAddResult> {
         val seen = existingNames.map { it.trim().lowercase() }.toMutableSet()
@@ -375,69 +425,96 @@ class ClassRepository(
         var roll = startingRollOrder
         val cleanSubs = defaultSubjectIds.distinct().take(50)
 
-        rawLines.lineSequence().forEach { rawLine ->
-            val line = rawLine.trim()
-            if (line.isEmpty()) {
-                skippedEmpty++
-            } else {
-                // Support optional "Name, 9876543210" or "Name<TAB>9876543210"
-                val sepIdx = maxOf(line.lastIndexOf(','), line.lastIndexOf('\t'))
-                val (parsedName, parsedPhone) = if (sepIdx > 0) {
-                    val maybePhone = line.substring(sepIdx + 1).trim()
-                    val digits = maybePhone.count { it.isDigit() }
-                    if (digits >= 6) {
-                        line.substring(0, sepIdx).trim() to sanitizePhoneInput(maybePhone).trim()
-                    } else {
-                        line to ""
-                    }
-                } else {
-                    line to ""
-                }
-                val trimmed = parsedName.take(100)
-                if (trimmed.isEmpty()) {
+        return runLocalWriteResult {
+            val takenIds = dao.getAllStudents(userId)
+                .map { normalizeCustomId(it.customId) }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            val resolvedStdName = standardName.ifBlank {
+                dao.getStandardById(userId, standardId)?.name.orEmpty()
+            }
+
+            rawLines.lineSequence().forEach { rawLine ->
+                val line = rawLine.trim()
+                if (line.isEmpty()) {
                     skippedEmpty++
                 } else {
-                    val key = trimmed.lowercase()
-                    if (!seen.add(key)) {
-                        skippedDuplicates++
+                    val (parsedName, parsedPhone, parsedCustomId) = parseBulkStudentLine(line)
+                    val trimmed = parsedName.take(100)
+                    if (trimmed.isEmpty()) {
+                        skippedEmpty++
                     } else {
-                        toAdd.add(
-                            StudentItem(
-                                id = newDocId("stu"),
-                                standardId = standardId,
-                                name = trimmed,
-                                subjectIds = cleanSubs,
-                                rollOrder = roll++,
-                                parentPhone = parsedPhone,
+                        val key = trimmed.lowercase()
+                        if (!seen.add(key)) {
+                            skippedDuplicates++
+                        } else {
+                            val currentRoll = roll++
+                            val candidateId = normalizeCustomId(parsedCustomId)
+                            val finalCustomId = if (candidateId.isNotBlank() && candidateId !in takenIds) {
+                                candidateId
+                            } else {
+                                generateUniqueCustomId(resolvedStdName, currentRoll, takenIds)
+                            }
+                            takenIds.add(finalCustomId)
+                            toAdd.add(
+                                StudentItem(
+                                    id = newDocId("stu"),
+                                    standardId = standardId,
+                                    name = trimmed,
+                                    subjectIds = cleanSubs,
+                                    rollOrder = currentRoll,
+                                    parentPhone = parsedPhone,
+                                    customId = finalCustomId,
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
-        }
 
-        if (toAdd.isEmpty()) {
-            return Result.success(BulkAddResult(0, skippedDuplicates, skippedEmpty))
-        }
-
-        return runLocalWriteResult {
-            dao.upsertStudents(
-                toAdd.map {
-                    CachedStudentEntity(
-                        id = it.id,
-                        userId = userId,
-                        standardId = it.standardId,
-                        name = it.name,
-                        subjectIdsJson = CacheJson.encodeStringList(it.subjectIds),
-                        rollOrder = it.rollOrder,
-                        parentPhone = it.parentPhone,
-                        totalFees = it.totalFees,
-                        paidFees = it.paidFees,
-                        feeDueDate = it.feeDueDate,
-                    )
-                }
-            )
+            if (toAdd.isNotEmpty()) {
+                dao.upsertStudents(
+                    toAdd.map {
+                        CachedStudentEntity(
+                            id = it.id,
+                            userId = userId,
+                            standardId = it.standardId,
+                            name = it.name,
+                            subjectIdsJson = CacheJson.encodeStringList(it.subjectIds),
+                            rollOrder = it.rollOrder,
+                            parentPhone = it.parentPhone,
+                            totalFees = it.totalFees,
+                            paidFees = it.paidFees,
+                            feeDueDate = it.feeDueDate,
+                            customId = it.customId,
+                        )
+                    }
+                )
+            }
             BulkAddResult(toAdd.size, skippedDuplicates, skippedEmpty)
+        }
+    }
+
+    private fun parseBulkStudentLine(line: String): Triple<String, String, String> {
+        val parts = if (line.contains('\t')) {
+            line.split('\t')
+        } else {
+            line.split(',')
+        }.map { it.trim() }
+
+        return when {
+            parts.isEmpty() -> Triple("", "", "")
+            parts.size == 1 -> Triple(parts[0], "", "")
+            parts.size == 2 -> {
+                val second = parts[1]
+                val isPhone = second.count { it.isDigit() } >= 6 && second.none { it.isLetter() }
+                if (isPhone) {
+                    Triple(parts[0], sanitizePhoneInput(second).trim(), "")
+                } else {
+                    Triple(parts[0], "", second)
+                }
+            }
+            else -> Triple(parts[0], sanitizePhoneInput(parts[1]).trim(), parts[2])
         }
     }
 
@@ -449,6 +526,7 @@ class ClassRepository(
         totalFees: Double,
         paidFees: Double,
         feeDueDate: String,
+        customId: String? = null,
         userId: String = LOCAL_USER_ID,
     ): Result<Unit> {
         val clean = newName.trim().take(100)
@@ -457,6 +535,25 @@ class ClassRepository(
         return runLocalWrite {
             val existing = dao.getStudentById(userId, studentId)
                 ?: throw IllegalStateException("Student not found.")
+            val finalCustomId = if (customId != null) {
+                val requested = normalizeCustomId(customId)
+                val otherIds = dao.getAllStudents(userId)
+                    .filter { it.id != studentId }
+                    .map { normalizeCustomId(it.customId) }
+                    .filter { it.isNotBlank() }
+                    .toSet()
+                if (requested.isNotBlank()) {
+                    if (requested in otherIds) {
+                        throw IllegalArgumentException("Student ID \"$requested\" is already used by another student.")
+                    }
+                    requested
+                } else {
+                    val stdName = dao.getStandardById(userId, existing.standardId)?.name.orEmpty()
+                    generateUniqueCustomId(stdName, existing.rollOrder, otherIds)
+                }
+            } else {
+                existing.customId
+            }
             dao.upsertStudents(
                 listOf(
                     existing.copy(
@@ -466,6 +563,7 @@ class ClassRepository(
                         totalFees = totalFees.coerceAtLeast(0.0),
                         paidFees = paidFees.coerceAtLeast(0.0),
                         feeDueDate = feeDueDate.trim().take(30),
+                        customId = finalCustomId,
                     )
                 )
             )
@@ -537,6 +635,7 @@ class ClassRepository(
                 totalFees = cleanTotal,
                 paidFees = s.paidFees,
                 feeDueDate = if (cleanDue.isNotEmpty() || !onlyUnset) cleanDue else s.feeDueDate,
+                customId = s.customId,
             )
         }
         if (updated.isNotEmpty()) {
@@ -799,6 +898,7 @@ class ClassRepository(
                     put("totalFees", s.totalFees)
                     put("paidFees", s.paidFees)
                     put("feeDueDate", s.feeDueDate)
+                    put("customId", s.customId)
                 })
             }
         })
@@ -885,6 +985,11 @@ class ClassRepository(
                     )
                 }
             }
+            val importedStdNames = standards.associate { it.id to it.name }
+            val takenIds = dao.getAllStudents(userId)
+                .map { normalizeCustomId(it.customId) }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
             val students = buildList {
                 for (i in 0 until stuArr.length()) {
                     val obj = stuArr.getJSONObject(i)
@@ -892,9 +997,17 @@ class ClassRepository(
                     val stdId = sanitizeId(obj.optString("standardId"), "std")
                     val name = obj.optString("name").trim().take(100)
                     if (name.isEmpty()) continue
+                    val rollOrder = obj.optInt("rollOrder", i + 1).coerceIn(0, 100000)
                     val subs = obj.optJSONArray("subjectIds")?.let { arr ->
                         List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }.take(50)
                     } ?: emptyList()
+                    val rawCustomId = normalizeCustomId(obj.optString("customId", ""))
+                    val finalCustomId = if (rawCustomId.isNotBlank()) {
+                        rawCustomId
+                    } else {
+                        generateUniqueCustomId(importedStdNames[stdId].orEmpty(), rollOrder, takenIds)
+                    }
+                    takenIds.add(finalCustomId)
                     add(
                         CachedStudentEntity(
                             id = id,
@@ -902,11 +1015,12 @@ class ClassRepository(
                             standardId = stdId,
                             name = name,
                             subjectIdsJson = CacheJson.encodeStringList(subs),
-                            rollOrder = obj.optInt("rollOrder", i + 1).coerceIn(0, 100000),
+                            rollOrder = rollOrder,
                             parentPhone = sanitizePhoneInput(obj.optString("parentPhone", "")).trim(),
                             totalFees = obj.optDouble("totalFees", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
                             paidFees = obj.optDouble("paidFees", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
                             feeDueDate = obj.optString("feeDueDate", "").trim().take(30),
+                            customId = finalCustomId,
                         )
                     )
                 }

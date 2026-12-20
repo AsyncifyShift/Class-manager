@@ -17,6 +17,16 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+enum class UserRole {
+    OWNER,
+    PARENT;
+
+    companion object {
+        fun fromRaw(raw: String?): UserRole =
+            entries.firstOrNull { it.name == raw } ?: OWNER
+    }
+}
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
@@ -70,6 +80,7 @@ data class StudentItem(
     val totalFees: Double = 0.0,
     val paidFees: Double = 0.0,
     val feeDueDate: String = "",
+    val customId: String = "",
 ) {
     val pendingFees: Double
         get() = (totalFees - paidFees).coerceAtLeast(0.0)
@@ -127,6 +138,34 @@ fun formatFeeAmount(amount: Double): String {
 
 fun sanitizePhoneInput(raw: String): String =
     raw.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(20)
+
+fun normalizeCustomId(raw: String): String =
+    raw.trim()
+        .uppercase(Locale.US)
+        .filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        .take(24)
+
+fun generateStandardPrefix(standardName: String): String {
+    val letters = standardName.trim().filter { it.isLetter() }.take(2).uppercase(Locale.US)
+    val digits = standardName.trim().filter { it.isDigit() }.take(2)
+    val combined = (letters + digits).ifEmpty { "ST" }
+    return combined
+}
+
+fun generateUniqueCustomId(
+    standardName: String,
+    rollOrder: Int,
+    takenIdsUpper: Set<String>,
+): String {
+    val prefix = generateStandardPrefix(standardName)
+    var num = rollOrder.coerceAtLeast(1)
+    repeat(1000) {
+        val candidate = String.format(Locale.US, "%s-%03d", prefix, num)
+        if (candidate !in takenIdsUpper) return candidate
+        num++
+    }
+    return "$prefix-${System.currentTimeMillis() % 100000}"
+}
 
 @Immutable
 data class AttendanceSheetItem(

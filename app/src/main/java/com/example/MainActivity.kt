@@ -38,8 +38,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ClassRepository
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
+import com.example.data.UserRole
+import com.example.data.normalizeCustomId
+import com.example.ui.auth.RoleLoginScreen
 import com.example.ui.fees.StandardFeesScreen
 import com.example.ui.home.HomeScreen
+import com.example.ui.parent.ParentPortalScreen
 import com.example.ui.profile.ProfileScreen
 import com.example.ui.splash.OpeningSplashScreen
 import com.example.ui.standard.StandardDetailScreen
@@ -49,6 +53,8 @@ import kotlinx.coroutines.launch
 
 private sealed interface AppScreen {
     data object Splash : AppScreen
+    data object Login : AppScreen
+    data class ParentPortal(val studentId: String) : AppScreen
     data object Home : AppScreen
     data object FeesOverview : AppScreen
     data object Profile : AppScreen
@@ -57,9 +63,10 @@ private sealed interface AppScreen {
     val depth: Int
         get() = when (this) {
             Splash -> 0
-            Home -> 1
-            FeesOverview, Profile -> 2
-            is StandardDetail -> 3
+            Login -> 1
+            is ParentPortal, Home -> 2
+            FeesOverview, Profile -> 3
+            is StandardDetail -> 4
         }
 }
 
@@ -110,7 +117,13 @@ private fun ClassManagementApp(
 
     val snapshot by vm.dataState.collectAsStateWithLifecycle()
     val selectedStandardId by vm.selectedStandardId.collectAsStateWithLifecycle()
+    val hasOwnerPin by vm.hasOwnerPin.collectAsStateWithLifecycle(initialValue = false)
+    val savedRole by vm.savedRole.collectAsStateWithLifecycle(initialValue = UserRole.OWNER)
+    val savedParentStudentId by vm.savedParentStudentId.collectAsStateWithLifecycle(initialValue = null)
+
     var showSplash by remember { mutableStateOf(true) }
+    var activeSessionRole by remember { mutableStateOf<UserRole?>(null) }
+    var activeParentStudentId by remember { mutableStateOf<String?>(null) }
     var showProfile by remember { mutableStateOf(false) }
     var showFeesOverview by remember { mutableStateOf(false) }
     var standardInitialTab by remember { mutableIntStateOf(0) }
@@ -124,16 +137,26 @@ private fun ClassManagementApp(
         }
     }
 
+    val allTakenIdsUpper = remember(snapshot.students) {
+        snapshot.students.map { normalizeCustomId(it.customId) }.filter { it.isNotBlank() }.toSet()
+    }
+
     val activeStandard = remember(snapshot.standards, selectedStandardId) {
         snapshot.standards.firstOrNull { it.id == selectedStandardId }
     }
 
+    val activeParentStudent = remember(snapshot.students, activeParentStudentId) {
+        activeParentStudentId?.let { id -> snapshot.students.firstOrNull { it.id == id } }
+    }
+
     val currentScreen: AppScreen = when {
         showSplash -> AppScreen.Splash
-        showProfile -> AppScreen.Profile
-        activeStandard != null -> AppScreen.StandardDetail(activeStandard.id)
-        showFeesOverview -> AppScreen.FeesOverview
-        else -> AppScreen.Home
+        activeSessionRole == UserRole.PARENT && activeParentStudent != null -> AppScreen.ParentPortal(activeParentStudent.id)
+        activeSessionRole == UserRole.OWNER && showProfile -> AppScreen.Profile
+        activeSessionRole == UserRole.OWNER && activeStandard != null -> AppScreen.StandardDetail(activeStandard.id)
+        activeSessionRole == UserRole.OWNER && showFeesOverview -> AppScreen.FeesOverview
+        activeSessionRole == UserRole.OWNER -> AppScreen.Home
+        else -> AppScreen.Login
     }
 
     Scaffold(
@@ -170,17 +193,99 @@ private fun ClassManagementApp(
                     AppScreen.Splash -> {
                         OpeningSplashScreen(
                             isDataReady = snapshot.isLoaded,
-                            onFinished = { showSplash = false },
+                            onFinished = {
+                                if (savedRole == UserRole.PARENT && !savedParentStudentId.isNullOrBlank()) {
+                                    val stillExists = snapshot.students.any { it.id == savedParentStudentId }
+                                    if (stillExists) {
+                                        activeSessionRole = UserRole.PARENT
+                                        activeParentStudentId = savedParentStudentId
+                                    } else {
+                                        vm.saveSession(UserRole.OWNER, null)
+                                    }
+                                }
+                                showSplash = false
+                            },
                         )
+                    }
+
+                    AppScreen.Login -> {
+                        RoleLoginScreen(
+                            teacherName = snapshot.profile?.displayName?.ifBlank { "Teacher" } ?: "Teacher",
+                            schoolName = snapshot.profile?.schoolName.orEmpty(),
+                            studentCount = snapshot.students.size,
+                            hasOwnerPin = hasOwnerPin,
+                            currentThemeMode = themeMode,
+                            isDarkNow = isDarkNow,
+                            onToggleTheme = {
+                                val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
+                                vm.setThemeMode(next)
+                            },
+                            onVerifyOwnerPin = { vm.verifyOwnerPin(it) },
+                            onFindStudentByCustomId = { vm.findStudentByCustomId(it) },
+                            onOwnerLoginSuccess = {
+                                vm.saveSession(UserRole.OWNER, null)
+                                activeParentStudentId = null
+                                activeSessionRole = UserRole.OWNER
+                            },
+                            onParentLoginSuccess = { student ->
+                                vm.openStandard(null)
+                                showProfile = false
+                                showFeesOverview = false
+                                vm.saveSession(UserRole.PARENT, student.id)
+                                activeParentStudentId = student.id
+                                activeSessionRole = UserRole.PARENT
+                            },
+                        )
+                    }
+
+                    is AppScreen.ParentPortal -> {
+                        val stu = snapshot.students.firstOrNull { it.id == screen.studentId }
+                        if (stu != null) {
+                            val stdId = stu.standardId
+                            val stdName = remember(snapshot.standards, stdId) {
+                                snapshot.standards.firstOrNull { it.id == stdId }?.name.orEmpty()
+                            }
+                            val stdSubjects = remember(snapshot.subjects, stdId) {
+                                snapshot.subjects.filter { it.standardId == stdId }
+                            }
+                            val stdSheets = remember(snapshot.attendanceSheets, stdId) {
+                                snapshot.attendanceSheets.filter { it.standardId == stdId }
+                            }
+                            val stdTests = remember(snapshot.tests, stdId) {
+                                snapshot.tests.filter { it.standardId == stdId }
+                            }
+                            ParentPortalScreen(
+                                schoolName = snapshot.profile?.schoolName.orEmpty(),
+                                standardName = stdName,
+                                student = stu,
+                                subjects = stdSubjects,
+                                attendanceSheets = stdSheets,
+                                tests = stdTests,
+                                currentThemeMode = themeMode,
+                                isDarkNow = isDarkNow,
+                                onToggleTheme = {
+                                    val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
+                                    vm.setThemeMode(next)
+                                },
+                                onLogout = {
+                                    vm.saveSession(UserRole.OWNER, null)
+                                    activeParentStudentId = null
+                                    activeSessionRole = null
+                                },
+                            )
+                        }
                     }
 
                     AppScreen.Profile -> {
                         ProfileScreen(
                             snapshot = snapshot,
                             themeMode = themeMode,
+                            hasOwnerPin = hasOwnerPin,
                             onBack = { showProfile = false },
                             onSaveProfile = { name, school, mode -> vm.updateProfile(name, school, mode) },
                             onSetTheme = { vm.setThemeMode(it) },
+                            onVerifyOwnerPin = { vm.verifyOwnerPin(it) },
+                            onSetOwnerPin = { pin, done -> vm.setOwnerPin(pin, done) },
                             onBuildBackupJson = { standardId -> vm.buildBackupJson(standardId) },
                             onImportBackupJson = { vm.importBackupJson(it) },
                             onEraseAllData = { vm.eraseAllLocalData() },
@@ -209,18 +314,19 @@ private fun ClassManagementApp(
                                 standard = std,
                                 subjects = stdSubjects,
                                 students = stdStudents,
+                                allTakenIdsUpper = allTakenIdsUpper,
                                 attendanceSheets = stdSheets,
                                 tests = stdTests,
                                 onBack = {
                                     vm.openStandard(null)
                                     standardInitialTab = 0
                                 },
-                                onAddStudent = { name, subs, phone, total, paid, due, onErr ->
-                                    vm.addStudent(stdId, name, subs, phone, total, paid, due, onErr)
+                                onAddStudent = { name, subs, phone, total, paid, due, customId, onErr ->
+                                    vm.addStudent(stdId, name, subs, phone, total, paid, due, customId, onErr)
                                 },
                                 onBulkAddStudents = { raw, subs -> vm.bulkAddStudents(stdId, raw, subs) },
-                                onUpdateStudent = { stu, name, subs, phone, total, paid, due, onErr ->
-                                    vm.updateStudent(stu, name, subs, phone, total, paid, due, onErr)
+                                onUpdateStudent = { stu, name, subs, phone, total, paid, due, customId, onErr ->
+                                    vm.updateStudent(stu, name, subs, phone, total, paid, due, customId, onErr)
                                 },
                                 onUpdateStudentFees = { stu, phone, total, paid, due ->
                                     vm.updateStudentFees(stu, phone, total, paid, due)
@@ -276,6 +382,13 @@ private fun ClassManagementApp(
                             onToggleTheme = {
                                 val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
                                 vm.setThemeMode(next)
+                            },
+                            onSwitchAccount = {
+                                vm.openStandard(null)
+                                showProfile = false
+                                showFeesOverview = false
+                                vm.saveSession(UserRole.OWNER, null)
+                                activeSessionRole = null
                             },
                             onOpenProfile = { showProfile = true },
                             onOpenFeesOverview = { showFeesOverview = true },

@@ -71,12 +71,13 @@ fun StandardDetailScreen(
     standard: StandardItem,
     subjects: List<SubjectItem>,
     students: List<StudentItem>,
+    allTakenIdsUpper: Set<String>,
     attendanceSheets: List<AttendanceSheetItem>,
     tests: List<TestRecordItem>,
     onBack: () -> Unit,
-    onAddStudent: (String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
+    onAddStudent: (String, List<String>, String, Double, Double, String, String, (String?) -> Unit) -> Unit,
     onBulkAddStudents: (String, List<String>) -> Unit,
-    onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
+    onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, String, (String?) -> Unit) -> Unit,
     onUpdateStudentFees: (StudentItem, String, Double, Double, String) -> Unit,
     onAddFeePayment: (StudentItem, Double, String?) -> Unit,
     onBulkSetFees: (Double, String, Boolean) -> Unit,
@@ -213,8 +214,10 @@ fun StandardDetailScreen(
             ) { tab ->
                 when (tab) {
                     0 -> StudentsTab(
+                        standardName = standard.name,
                         subjects = subjects,
                         students = students,
+                        allTakenIdsUpper = allTakenIdsUpper,
                         onAddStudent = onAddStudent,
                         onBulkAddStudents = onBulkAddStudents,
                         onUpdateStudent = onUpdateStudent,
@@ -222,6 +225,7 @@ fun StandardDetailScreen(
                         onAddSubject = onAddSubject,
                         onUpdateSubject = onUpdateSubject,
                         onDeleteSubject = onDeleteSubject,
+                        onMessage = onMessage,
                     )
                     1 -> AttendanceTab(
                         schoolName = schoolName,

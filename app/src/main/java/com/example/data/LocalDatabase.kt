@@ -57,6 +57,7 @@ data class CachedStudentEntity(
     val totalFees: Double = 0.0,
     val paidFees: Double = 0.0,
     val feeDueDate: String = "",
+    val customId: String = "",
 )
 
 @Entity(tableName = "cached_attendance")
@@ -128,6 +129,9 @@ interface ClassDao {
     @Query("SELECT * FROM cached_students WHERE userId = :userId ORDER BY rollOrder ASC, name ASC")
     fun observeStudents(userId: String): Flow<List<CachedStudentEntity>>
 
+    @Query("SELECT * FROM cached_students WHERE userId = :userId ORDER BY rollOrder ASC, name ASC")
+    suspend fun getAllStudents(userId: String): List<CachedStudentEntity>
+
     @Query("SELECT * FROM cached_students WHERE userId = :userId AND id = :id LIMIT 1")
     suspend fun getStudentById(userId: String, id: String): CachedStudentEntity?
 
@@ -177,7 +181,7 @@ interface ClassDao {
         CachedAttendanceEntity::class,
         CachedTestEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -196,6 +200,12 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_students ADD COLUMN customId TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -203,7 +213,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "class_management_cache.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

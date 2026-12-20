@@ -26,17 +26,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -58,8 +64,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +77,8 @@ import com.example.data.FeeStatus
 import com.example.data.StudentItem
 import com.example.data.SubjectItem
 import com.example.data.formatFeeAmount
+import com.example.data.generateUniqueCustomId
+import com.example.data.normalizeCustomId
 import com.example.data.sanitizePhoneInput
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
@@ -75,16 +87,21 @@ import com.example.ui.theme.extColors
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudentsTab(
+    standardName: String,
     subjects: List<SubjectItem>,
     students: List<StudentItem>,
-    onAddStudent: (String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
+    allTakenIdsUpper: Set<String>,
+    onAddStudent: (String, List<String>, String, Double, Double, String, String, (String?) -> Unit) -> Unit,
     onBulkAddStudents: (String, List<String>) -> Unit,
-    onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
+    onUpdateStudent: (StudentItem, String, List<String>, String, Double, Double, String, String, (String?) -> Unit) -> Unit,
     onDeleteStudent: (StudentItem) -> Unit,
     onAddSubject: (String, Int, List<String>) -> Unit,
     onUpdateSubject: (SubjectItem, String, Int, Set<String>) -> Unit,
     onDeleteSubject: (SubjectItem) -> Unit,
+    onMessage: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var searchQuery by remember { mutableStateOf("") }
     var filterSubjectId by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -113,7 +130,8 @@ fun StudentsTab(
             students.filter { stu ->
                 val matchesName = q.isEmpty() ||
                     stu.name.contains(q, ignoreCase = true) ||
-                    stu.parentPhone.contains(q, ignoreCase = true)
+                    stu.parentPhone.contains(q, ignoreCase = true) ||
+                    stu.customId.contains(q, ignoreCase = true)
                 val matchesSub = filterSubjectId == null || filterSubjectId in stu.subjectIds
                 matchesName && matchesSub
             }
@@ -132,7 +150,7 @@ fun StudentsTab(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search name or mobile number…") },
+                    placeholder = { Text("Search name, Student ID, or mobile…") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -239,6 +257,26 @@ fun StudentsTab(
                     index = idx + 1,
                     student = student,
                     subjectMap = subjectMap,
+                    onCopyId = {
+                        if (student.customId.isNotBlank()) {
+                            clipboard.setText(AnnotatedString(student.customId))
+                            onMessage("Copied ID: ${student.customId}")
+                        }
+                    },
+                    onShareId = {
+                        if (student.customId.isNotBlank()) {
+                            val shareText = "Parent Login ID for ${student.name} ($standardName): ${student.customId}\nUse this ID in the Parent Login tab to view attendance, marks, and fees."
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(intent, "Share Parent Login ID"))
+                            }.onFailure {
+                                onMessage("Could not open share menu.")
+                            }
+                        }
+                    },
                     onEdit = { editingStudent = student },
                     onDelete = { deletingStudent = student },
                     modifier = Modifier.animateItem(fadeInSpec = tween(160), fadeOutSpec = tween(130)),
@@ -248,17 +286,26 @@ fun StudentsTab(
     }
 
     if (showAddDialog) {
+        val suggestedId = remember(standardName, students, allTakenIdsUpper) {
+            val nextRoll = (students.maxOfOrNull { it.rollOrder } ?: 0) + 1
+            generateUniqueCustomId(standardName, nextRoll, allTakenIdsUpper)
+        }
         StudentEditorDialog(
             title = "Add Student",
             initialName = "",
+            initialCustomId = suggestedId,
             initialPhone = "",
             initialTotalFees = 0.0,
             initialPaidFees = 0.0,
             initialDueDate = "",
             subjects = subjects,
             initialSubjectIds = subjects.map { it.id }.toSet(),
-            onSave = { name, subs, phone, total, paid, due, setErr ->
-                onAddStudent(name, subs.toList(), phone, total, paid, due) { err ->
+            onGenerateId = {
+                val nextRoll = (students.maxOfOrNull { it.rollOrder } ?: 0) + 1
+                generateUniqueCustomId(standardName, nextRoll, allTakenIdsUpper)
+            },
+            onSave = { name, customId, subs, phone, total, paid, due, setErr ->
+                onAddStudent(name, subs.toList(), phone, total, paid, due, customId) { err ->
                     if (err != null) setErr(err) else showAddDialog = false
                 }
             },
@@ -270,14 +317,19 @@ fun StudentsTab(
         StudentEditorDialog(
             title = "Edit Student",
             initialName = target.name,
+            initialCustomId = target.customId,
             initialPhone = target.parentPhone,
             initialTotalFees = target.totalFees,
             initialPaidFees = target.paidFees,
             initialDueDate = target.feeDueDate,
             subjects = subjects,
             initialSubjectIds = target.subjectIds.toSet(),
-            onSave = { name, subs, phone, total, paid, due, setErr ->
-                onUpdateStudent(target, name, subs.toList(), phone, total, paid, due) { err ->
+            onGenerateId = {
+                val others = allTakenIdsUpper - normalizeCustomId(target.customId)
+                generateUniqueCustomId(standardName, target.rollOrder, others)
+            },
+            onSave = { name, customId, subs, phone, total, paid, due, setErr ->
+                onUpdateStudent(target, name, subs.toList(), phone, total, paid, due, customId) { err ->
                     if (err != null) setErr(err) else editingStudent = null
                 }
             },
@@ -327,6 +379,8 @@ private fun StudentRowCard(
     index: Int,
     student: StudentItem,
     subjectMap: Map<String, SubjectItem>,
+    onCopyId: () -> Unit,
+    onShareId: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -366,7 +420,75 @@ private fun StudentRowCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (student.customId.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onCopyId),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Badge,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = student.customId,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy ID ${student.customId}",
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onShareId),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Share Parent ID for ${student.name}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Text(
+                                        text = "Share ID",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (student.parentPhone.isNotBlank() || student.feeStatus != FeeStatus.NOT_SET) {
+                        Spacer(modifier = Modifier.height(2.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -471,16 +593,19 @@ private fun StudentRowCard(
 private fun StudentEditorDialog(
     title: String,
     initialName: String,
+    initialCustomId: String,
     initialPhone: String,
     initialTotalFees: Double,
     initialPaidFees: Double,
     initialDueDate: String,
     subjects: List<SubjectItem>,
     initialSubjectIds: Set<String>,
-    onSave: (String, Set<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
+    onGenerateId: () -> String,
+    onSave: (String, String, Set<String>, String, Double, Double, String, (String?) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
+    var customId by remember(initialCustomId) { mutableStateOf(initialCustomId) }
     var phone by remember(initialPhone) { mutableStateOf(initialPhone) }
     var totalText by remember(initialTotalFees) {
         mutableStateOf(if (initialTotalFees > 0.0) formatFeeNum(initialTotalFees) else "")
@@ -510,11 +635,37 @@ private fun StudentEditorDialog(
                     },
                     label = { Text("Student full name") },
                     singleLine = true,
-                    isError = error != null,
-                    supportingText = error?.let { msg -> { Text(msg) } },
+                    isError = error != null && !error.orEmpty().contains("ID", ignoreCase = true),
+                    supportingText = error?.takeUnless { it.contains("ID", ignoreCase = true) }?.let { msg -> { Text(msg) } },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("student_name_input"),
+                )
+                OutlinedTextField(
+                    value = customId,
+                    onValueChange = {
+                        customId = normalizeCustomId(it)
+                        error = null
+                    },
+                    label = { Text("Parent Login ID (unique)") },
+                    placeholder = { Text("e.g. SC12-001") },
+                    leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            customId = onGenerateId()
+                            error = null
+                        }) {
+                            Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Auto-generate ID")
+                        }
+                    },
+                    singleLine = true,
+                    isError = error != null && error.orEmpty().contains("ID", ignoreCase = true),
+                    supportingText = error?.takeIf { it.contains("ID", ignoreCase = true) }?.let { msg -> { Text(msg) } }
+                        ?: { Text("Parents use this ID to view attendance, marks & fees.") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("student_custom_id_input"),
                 )
                 OutlinedTextField(
                     value = phone,
@@ -599,7 +750,7 @@ private fun StudentEditorDialog(
                 onClick = {
                     val total = totalText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                     val paid = paidText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                    onSave(name, selected.toSet(), phone, total, paid, dueDate) { error = it }
+                    onSave(name, customId, selected.toSet(), phone, total, paid, dueDate) { error = it }
                 },
                 modifier = Modifier.testTag("save_student_button"),
             ) {
@@ -630,7 +781,7 @@ private fun BulkAddDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "Paste one student per line. Optionally add parent mobile after a comma (Name, 9876543210). Duplicates are skipped.",
+                    text = "Paste one student per line. Optional format: Name, Phone, CustomID. Missing IDs are auto-generated for Parent Login.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -638,7 +789,7 @@ private fun BulkAddDialog(
                 OutlinedTextField(
                     value = rawText,
                     onValueChange = { rawText = it },
-                    placeholder = { Text("Aarav Patel, 9876543210\nAnanya Sharma\nRohan Mehta, 9123456780") },
+                    placeholder = { Text("Aarav Patel, 9876543210, SC12-001\nAnanya Sharma, 9123456780\nRohan Mehta") },
                     minLines = 5,
                     maxLines = 9,
                     modifier = Modifier
