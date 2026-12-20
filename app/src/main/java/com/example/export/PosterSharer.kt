@@ -14,10 +14,10 @@ import java.io.FileOutputStream
 
 object PosterSharer {
 
-    private const val FOLDER_NAME = "ClassManagement"
+    private const val FOLDER_NAME = "EducateAcademy"
 
     /**
-     * Saves a PNG bitmap to Pictures/ClassManagement (API 29+ zero-permission MediaStore)
+     * Saves a PNG bitmap to Pictures/EducateAcademy (API 29+ zero-permission MediaStore)
      * or legacy external Pictures directory on API 24-28.
      */
     fun savePosterToGallery(

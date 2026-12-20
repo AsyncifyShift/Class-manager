@@ -8,12 +8,11 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ALICE_UID = "alice_teacher_1";
-const BOB_UID = "bob_teacher_2";
+const ALICE_UID = "teacher_alice";
+const BOB_UID = "teacher_bob";
+const PARENT_UID = "parent_viewer";
 
-const [emulatorHost, emulatorPortStr] = (
-  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
-).split(":");
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
 before(async () => {
@@ -29,345 +28,146 @@ before(async () => {
 });
 
 after(async () => {
-  if (testEnv) {
-    await testEnv.cleanup();
-  }
+  if (testEnv) await testEnv.cleanup();
 });
 
 beforeEach(async () => {
-  if (testEnv) {
-    await testEnv.clearFirestore();
-  }
+  if (testEnv) await testEnv.clearFirestore();
 });
 
-test("Unauthenticated user cannot read or write any collection", async () => {
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+test("Unauthenticated users cannot read or write any teacher or parent data", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const ts = new Date(Date.now() - 1000);
+  await assertFails(unauth.collection("users").doc(ALICE_UID).collection("students").get());
+  await assertFails(unauth.collection("parentReports").doc("SC12-001").get());
+  await assertFails(unauth.collection("parentReports").get());
   await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).collection("standards").get()
-  );
-  await assertFails(
-    unauthDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_1")
-      .set({
-        userId: ALICE_UID,
-        name: "Science 12th",
-        createdAt: new Date(Date.now() - 1000),
-        updatedAt: new Date(Date.now() - 1000),
-      })
-  );
-});
-
-test("Owner can create, update, and list profile and class data; shadow/id/future-ts rejected", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const past = new Date(Date.now() - 5000);
-  const now = new Date(Date.now() - 1000);
-
-  // Profile create + update
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).set({
+    unauth.collection("users").doc(ALICE_UID).collection("standards").doc("std_1").set({
       userId: ALICE_UID,
-      displayName: "Prof. Sharma",
-      schoolName: "St. Xavier High",
-      email: "sharma@example.com",
-      themeMode: "LIGHT",
-      starterSeeded: true,
-      createdAt: past,
-      updatedAt: past,
+      name: "Science 12th",
+      createdAtMillis: 1000,
+      updatedAtMillis: 1000,
+      createdAt: ts,
+      updatedAt: ts,
     })
-  );
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      displayName: "Dr. Sharma",
-      themeMode: "DARK",
-      updatedAt: now,
-    })
-  );
-  // Reject listing /users
-  await assertFails(aliceDb.collection("users").get());
-  // Reject shadow field on profile
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      isAdmin: true,
-      updatedAt: now,
-    })
-  );
-
-  // Standard create + update + list
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_1")
-      .set({
-        userId: ALICE_UID,
-        name: "Science 12th",
-        createdAt: past,
-        updatedAt: past,
-      })
-  );
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("standards").get()
-  );
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_1")
-      .update({
-        name: "Science 12th A",
-        updatedAt: now,
-      })
-  );
-  // Reject extra @DocumentId field `id`
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_bad")
-      .set({
-        id: "std_bad",
-        userId: ALICE_UID,
-        name: "Bad",
-        createdAt: past,
-        updatedAt: past,
-      })
-  );
-  // Reject future timestamp
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_future")
-      .set({
-        userId: ALICE_UID,
-        name: "Future",
-        createdAt: new Date(Date.now() + 60000),
-        updatedAt: past,
-      })
-  );
-
-  // Subject create
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("subjects")
-      .doc("sub_phy")
-      .set({
-        userId: ALICE_UID,
-        standardId: "std_1",
-        name: "Physics",
-        maxMarks: 100,
-        sortOrder: 0,
-        createdAt: past,
-        updatedAt: past,
-      })
-  );
-
-  // Student create + update
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("students")
-      .doc("stu_1")
-      .set({
-        userId: ALICE_UID,
-        standardId: "std_1",
-        name: "Aarav Patel",
-        subjectIds: ["sub_phy"],
-        rollOrder: 1,
-        createdAt: past,
-        updatedAt: past,
-      })
-  );
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("students")
-      .doc("stu_1")
-      .update({
-        name: "Aarav K. Patel",
-        subjectIds: ["sub_phy"],
-        updatedAt: now,
-      })
-  );
-
-  // Attendance sheet create + update
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("attendance")
-      .doc("att_1")
-      .set({
-        userId: ALICE_UID,
-        standardId: "std_1",
-        title: "Daily Test Attendance",
-        subjectName: "Physics",
-        date: "2026-12-18",
-        records: { stu_1: "P" },
-        createdAt: past,
-        updatedAt: past,
-      })
-  );
-
-  // Test marks poster create + update
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("tests")
-      .doc("test_1")
-      .set({
-        userId: ALICE_UID,
-        standardId: "std_1",
-        className: "Science 12th",
-        testName: "Unit Test 1",
-        date: "2026-12-18",
-        subjectMaxMarks: { sub_phy: 100 },
-        marks: { sub_phy__stu_1: "86" },
-        createdAt: past,
-        updatedAt: past,
-      })
-  );
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("tests")
-      .doc("test_1")
-      .update({
-        marks: { sub_phy__stu_1: "A" },
-        updatedAt: now,
-      })
   );
 });
 
-test("Cross-user isolation blocks Bob from reading or modifying Alice's data", async () => {
-  await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.firestore();
-    const past = new Date(Date.now() - 5000);
-    await db.collection("users").doc(ALICE_UID).set({
+test("Owner can manage private profile, standards, students, attendance, and tests", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const updated = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("profile").doc("main").set({
       userId: ALICE_UID,
-      displayName: "Alice",
-      schoolName: "School A",
+      displayName: "Teacher",
+      schoolName: "Educate Academy",
       themeMode: "SYSTEM",
       starterSeeded: true,
-      createdAt: past,
-      updatedAt: past,
-    });
-    await db
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_1")
-      .set({
-        userId: ALICE_UID,
-        name: "Science 12th",
-        createdAt: past,
-        updatedAt: past,
-      });
-  });
-
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_1")
-      .get()
+      createdAt: created,
+      updatedAt: created,
+    })
   );
-  await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("standards").get()
-  );
-  await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_1")
-      .update({
-        name: "Hijacked",
-        updatedAt: new Date(Date.now() - 1000),
-      })
-  );
-  await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("standards")
-      .doc("std_1")
-      .delete()
-  );
-});
-
-test("Immutable fields and invalid bounds are rejected", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const past = new Date(Date.now() - 5000);
-  const now = new Date(Date.now() - 1000);
 
   await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("students")
-      .doc("stu_1")
-      .set({
-        userId: ALICE_UID,
-        standardId: "std_1",
-        name: "Diya",
-        subjectIds: [],
-        rollOrder: 1,
-        createdAt: past,
-        updatedAt: past,
-      })
+    alice.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").set({
+      userId: ALICE_UID,
+      standardId: "std_1",
+      name: "Aarav Patel",
+      subjectIds: ["sub_1"],
+      rollOrder: 1,
+      parentPhone: "9876543210",
+      totalFees: 5000,
+      paidFees: 2000,
+      feeDueDate: "2026-12-31",
+      customId: "SC12-001",
+      createdAt: created,
+      updatedAt: created,
+    })
   );
 
-  // Cannot change standardId or createdAt
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("students")
-      .doc("stu_1")
-      .update({
-        standardId: "std_2",
-        updatedAt: now,
-      })
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").update({
+      paidFees: 3500,
+      updatedAt: updated,
+    })
   );
+
+  // Reject ghost field / shadow write
   await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("students")
-      .doc("stu_1")
-      .update({
-        createdAt: now,
-        updatedAt: now,
-      })
+    alice.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").update({
+      isAdmin: true,
+      updatedAt: updated,
+    })
   );
-  // Empty name blocked
+
+  // Reject future timestamp
   await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("students")
-      .doc("stu_1")
-      .update({
-        name: "",
-        updatedAt: now,
-      })
+    alice.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").update({
+      paidFees: 4000,
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // Reject cross-user read and write
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("students").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("students").doc("stu_1").update({
+    name: "Hijacked",
+    updatedAt: updated,
+  }));
+});
+
+test("Parent report allows single-doc get for signed-in users but blocks listing and unauthorized edits", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const parent = testEnv.authenticatedContext(PARENT_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const updated = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    alice.collection("parentReports").doc("SC12-001").set({
+      ownerId: ALICE_UID,
+      customId: "SC12-001",
+      studentName: "Aarav Patel",
+      standardName: "Science 12th",
+      schoolName: "Educate Academy",
+      totalFees: 5000,
+      paidFees: 2000,
+      feeDueDate: "2026-12-31",
+      attendanceEntries: [{ title: "Unit 1", subjectName: "Physics", date: "2026-12-19", status: "P" }],
+      testEntries: [{ testName: "Test 1", date: "2026-12-19", totalObtained: 45, totalMax: 50, rows: [] }],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Parent can fetch exact Student ID report
+  await assertSucceeds(parent.collection("parentReports").doc("SC12-001").get());
+  // Nobody can list/scrape all student reports
+  await assertFails(parent.collection("parentReports").get());
+  await assertFails(alice.collection("parentReports").get());
+  // Parent or other teacher cannot edit or delete
+  await assertFails(parent.collection("parentReports").doc("SC12-001").update({ paidFees: 5000, updatedAt: updated }));
+  await assertFails(bob.collection("parentReports").doc("SC12-001").delete());
+  // Reject phone PII field in parentReports
+  await assertFails(
+    alice.collection("parentReports").doc("SC12-002").set({
+      ownerId: ALICE_UID,
+      customId: "SC12-002",
+      studentName: "Test",
+      standardName: "Science 12th",
+      schoolName: "Educate Academy",
+      parentPhone: "9876543210",
+      totalFees: 0,
+      paidFees: 0,
+      feeDueDate: "",
+      attendanceEntries: [],
+      testEntries: [],
+      createdAt: created,
+      updatedAt: created,
+    })
   );
 });

@@ -5,7 +5,16 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AttendanceSheetItem
+import com.example.data.CacheJson
+import com.example.data.CachedAttendanceEntity
+import com.example.data.CachedStandardEntity
+import com.example.data.CachedStudentEntity
+import com.example.data.CachedSubjectEntity
+import com.example.data.CachedTestEntity
 import com.example.data.ClassRepository
+import com.example.data.CloudParentReport
+import com.example.data.DEFAULT_CLASS_NAME
+import com.example.data.FirestoreSyncManager
 import com.example.data.StandardItem
 import com.example.data.StudentItem
 import com.example.data.SubjectItem
@@ -14,8 +23,10 @@ import com.example.data.TestRecordItem
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
 import com.example.data.UserRole
+import com.example.data.formatFeeAmount
 import com.example.data.normalizeCustomId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +52,7 @@ data class ClassDataSnapshot(
 class ClassViewModel(
     private val repository: ClassRepository,
     private val themePrefs: ThemePreferences,
+    private val syncManager: FirestoreSyncManager? = null,
     private val currentUserId: String = ClassRepository.LOCAL_USER_ID,
 ) : ViewModel() {
 
@@ -49,6 +61,24 @@ class ClassViewModel(
 
     private val _selectedStandardId = MutableStateFlow<String?>(null)
     val selectedStandardId: StateFlow<String?> = _selectedStandardId.asStateFlow()
+
+    private val _cloudUserId = MutableStateFlow<String?>(null)
+    val cloudUserId: StateFlow<String?> = _cloudUserId.asStateFlow()
+
+    private val _cloudUserEmail = MutableStateFlow<String?>(null)
+    val cloudUserEmail: StateFlow<String?> = _cloudUserEmail.asStateFlow()
+
+    private val _cloudSynced = MutableStateFlow(false)
+    val cloudSynced: StateFlow<Boolean> = _cloudSynced.asStateFlow()
+
+    private val _isMigrating = MutableStateFlow(false)
+    val isMigrating: StateFlow<Boolean> = _isMigrating.asStateFlow()
+
+    private val _syncError = MutableStateFlow<String?>(null)
+    val syncError: StateFlow<String?> = _syncError.asStateFlow()
+
+    private var listenerJobs: List<Job> = emptyList()
+    private var attachJob: Job? = null
 
     val hasOwnerPin = themePrefs.hasOwnerPin
     val savedRole = themePrefs.savedRole
@@ -94,12 +124,153 @@ class ClassViewModel(
         }
     }
 
+    override fun onCleared() {
+        detachCloudUser()
+        super.onCleared()
+    }
+
     fun emitMessage(message: String) {
         _snackbar.tryEmit(message)
     }
 
     fun openStandard(standardId: String?) {
         _selectedStandardId.value = standardId
+    }
+
+    // ---- Cloud Sync Lifecycle (Google Sign-In → Firestore) ----
+
+    fun attachCloudUser(
+        uid: String,
+        email: String?,
+        displayName: String?,
+    ) {
+        val sm = syncManager ?: return
+        if (uid.isBlank()) {
+            detachCloudUser()
+            return
+        }
+        if (_cloudUserId.value == uid && (listenerJobs.isNotEmpty() || attachJob?.isActive == true)) {
+            _cloudUserEmail.value = email
+            return
+        }
+        detachCloudUser()
+        _cloudUserId.value = uid
+        _cloudUserEmail.value = email
+        _isMigrating.value = true
+        _syncError.value = null
+
+        attachJob = viewModelScope.launch {
+            // Ensure local IDs exist before migrating anything to Firestore.
+            repository.ensureLocalProfile(currentUserId)
+            repository.ensureStudentCustomIds(currentUserId)
+
+            val boot = sm.bootstrapAndMigrateLocalIfNeeded(
+                uid = uid,
+                dao = repository.localDao,
+                localUserId = currentUserId,
+                defaultDisplayName = displayName.orEmpty().ifBlank { "Teacher" },
+            )
+            if (_cloudUserId.value != uid) return@launch
+
+            if (boot.isSuccess) {
+                val migratedStudents = boot.getOrDefault(0)
+                _isMigrating.value = false
+                _cloudSynced.value = true
+                _syncError.value = null
+                if (migratedStudents > 0) {
+                    emitMessage("Backed up $migratedStudents student${if (migratedStudents == 1) "" else "s"} to Cloud ✔")
+                }
+                listenerJobs = sm.startListeners(
+                    uid = uid,
+                    scope = viewModelScope,
+                    dao = repository.localDao,
+                    localUserId = currentUserId,
+                    onError = { err ->
+                        _syncError.value = err
+                    },
+                )
+            } else {
+                _isMigrating.value = false
+                _cloudSynced.value = false
+                val msg = boot.exceptionOrNull()?.localizedMessage ?: "Check internet connection"
+                _syncError.value = "Cloud sync paused: $msg"
+                Log.w(TAG, "Cloud bootstrap failed", boot.exceptionOrNull())
+            }
+        }
+    }
+
+    fun detachCloudUser() {
+        attachJob?.cancel()
+        attachJob = null
+        listenerJobs.forEach { it.cancel() }
+        listenerJobs = emptyList()
+        _cloudUserId.value = null
+        _cloudUserEmail.value = null
+        _cloudSynced.value = false
+        _isMigrating.value = false
+        _syncError.value = null
+    }
+
+    fun syncAllNow() {
+        val uid = _cloudUserId.value
+        val sm = syncManager
+        if (uid == null || sm == null) {
+            emitMessage("Sign in with Google first to sync to Cloud.")
+            return
+        }
+        viewModelScope.launch {
+            _isMigrating.value = true
+            _syncError.value = null
+            try {
+                val dao = repository.localDao
+                repository.ensureStudentCustomIds(currentUserId)
+                dao.getProfile(currentUserId)?.let { sm.pushProfile(uid, it) }
+                val standards = dao.getAllStandards(currentUserId)
+                val subjects = dao.getAllSubjects(currentUserId)
+                val students = dao.getAllStudents(currentUserId)
+                val sheets = dao.getAllAttendance(currentUserId)
+                val tests = dao.getAllTests(currentUserId)
+                standards.forEach { sm.pushStandard(uid, it) }
+                subjects.forEach { sm.pushSubject(uid, it) }
+                students.forEach { sm.pushStudent(uid, it) }
+                sheets.forEach { sm.pushAttendance(uid, it) }
+                tests.forEach { sm.pushTest(uid, it) }
+                val schoolName = dao.getProfile(currentUserId)?.schoolName?.ifBlank { DEFAULT_CLASS_NAME }
+                    ?: DEFAULT_CLASS_NAME
+                sm.syncAllParentReports(
+                    uid = uid,
+                    schoolName = schoolName,
+                    standards = standards.map { it.toDomain() },
+                    subjects = subjects.map { it.toDomain() },
+                    students = students.map { it.toDomain() },
+                    sheets = sheets.map { it.toDomain() },
+                    tests = tests.map { it.toDomain() },
+                )
+                _cloudSynced.value = true
+                if (listenerJobs.isEmpty()) {
+                    listenerJobs = sm.startListeners(
+                        uid = uid,
+                        scope = viewModelScope,
+                        dao = dao,
+                        localUserId = currentUserId,
+                        onError = { _syncError.value = it },
+                    )
+                }
+                emitMessage("Synced ${students.size} student${if (students.size == 1) "" else "s"} to Cloud ✔")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _syncError.value = "Sync failed: ${e.localizedMessage ?: "Offline"}"
+                emitMessage("Cloud sync failed. Changes remain saved on this phone.")
+            } finally {
+                _isMigrating.value = false
+            }
+        }
+    }
+
+    suspend fun fetchCloudParentReport(rawCustomId: String): Result<CloudParentReport?> {
+        val sm = syncManager ?: return Result.failure(IllegalStateException("Cloud sync unavailable."))
+        return sm.fetchParentReport(rawCustomId)
     }
 
     // ---- Role Session & Owner PIN ----
@@ -141,7 +312,8 @@ class ClassViewModel(
             themePrefs.setThemeMode(mode)
             val profile = dataState.value.profile
             if (profile != null) {
-                repository.updateProfile(profile.displayName, profile.schoolName, mode, currentUserId)
+                val res = repository.updateProfile(profile.displayName, profile.schoolName, mode, currentUserId)
+                if (res.isSuccess) pushCurrentProfileToCloud()
             }
         }
     }
@@ -158,10 +330,24 @@ class ClassViewModel(
             onDone(false)
             return
         }
+        val cleanSchool = schoolName.trim().ifEmpty { DEFAULT_CLASS_NAME }
         viewModelScope.launch {
             themePrefs.setThemeMode(themeMode)
-            val res = repository.updateProfile(trimmed, schoolName, themeMode, currentUserId)
+            val res = repository.updateProfile(trimmed, cleanSchool, themeMode, currentUserId)
             if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    val dao = repository.localDao
+                    dao.getProfile(currentUserId)?.let { sm.pushProfile(uid, it) }
+                    sm.syncAllParentReports(
+                        uid = uid,
+                        schoolName = cleanSchool,
+                        standards = dao.getAllStandards(currentUserId).map { it.toDomain() },
+                        subjects = dao.getAllSubjects(currentUserId).map { it.toDomain() },
+                        students = dao.getAllStudents(currentUserId).map { it.toDomain() },
+                        sheets = dao.getAllAttendance(currentUserId).map { it.toDomain() },
+                        tests = dao.getAllTests(currentUserId).map { it.toDomain() },
+                    )
+                }
                 emitMessage("Profile saved ✔")
                 onDone(true)
             } else {
@@ -187,7 +373,11 @@ class ClassViewModel(
         }
         viewModelScope.launch {
             val res = repository.addStandard(trimmed, currentUserId)
-            if (res.isSuccess) {
+            val newId = res.getOrNull()
+            if (newId != null) {
+                launchCloud { uid, sm ->
+                    repository.localDao.getStandardById(currentUserId, newId)?.let { sm.pushStandard(uid, it) }
+                }
                 emitMessage("Added $trimmed")
                 onResult(true)
             } else {
@@ -205,7 +395,15 @@ class ClassViewModel(
         }
         viewModelScope.launch {
             val res = repository.renameStandard(standardId, trimmed, currentUserId)
-            emitMessage(if (res.isSuccess) "Renamed to $trimmed" else "Rename failed: ${res.exceptionOrNull()?.localizedMessage}")
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    repository.localDao.getStandardById(currentUserId, standardId)?.let { sm.pushStandard(uid, it) }
+                    syncStandardParentReports(uid, sm, standardId)
+                }
+                emitMessage("Renamed to $trimmed")
+            } else {
+                emitMessage("Rename failed: ${res.exceptionOrNull()?.localizedMessage}")
+            }
         }
     }
 
@@ -214,6 +412,10 @@ class ClassViewModel(
         if (_selectedStandardId.value == standardId) {
             _selectedStandardId.value = null
         }
+        val stdSubjects = snapshot.subjects.filter { it.standardId == standardId }
+        val stdStudents = snapshot.students.filter { it.standardId == standardId }
+        val stdSheets = snapshot.attendanceSheets.filter { it.standardId == standardId }
+        val stdTests = snapshot.tests.filter { it.standardId == standardId }
         viewModelScope.launch {
             val res = repository.deleteStandard(
                 standardId = standardId,
@@ -223,7 +425,21 @@ class ClassViewModel(
                 tests = snapshot.tests,
                 userId = currentUserId,
             )
-            emitMessage(if (res.isSuccess) "Standard deleted" else "Delete failed: ${res.exceptionOrNull()?.localizedMessage}")
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    sm.deleteStandard(uid, standardId)
+                    stdSubjects.forEach { sm.deleteSubject(uid, it.id) }
+                    stdStudents.forEach { stu ->
+                        sm.deleteStudent(uid, stu.id)
+                        if (stu.customId.isNotBlank()) sm.deleteParentReport(stu.customId)
+                    }
+                    stdSheets.forEach { sm.deleteAttendance(uid, it.id) }
+                    stdTests.forEach { sm.deleteTest(uid, it.id) }
+                }
+                emitMessage("Standard deleted")
+            } else {
+                emitMessage("Delete failed: ${res.exceptionOrNull()?.localizedMessage}")
+            }
         }
     }
 
@@ -256,7 +472,12 @@ class ClassViewModel(
                 allStudentsInStandard = students,
                 userId = currentUserId,
             )
-            emitMessage(if (res.isSuccess) "Added subject $trimmed" else "Failed to add subject")
+            if (res.isSuccess) {
+                pushStandardStructureToCloud(standardId)
+                emitMessage("Added subject $trimmed")
+            } else {
+                emitMessage("Failed to add subject")
+            }
         }
     }
 
@@ -276,7 +497,12 @@ class ClassViewModel(
                 allStudentsInStandard = students,
                 userId = currentUserId,
             )
-            emitMessage(if (res.isSuccess) "Updated ${newName.trim()}" else "Update failed")
+            if (res.isSuccess) {
+                pushStandardStructureToCloud(subject.standardId)
+                emitMessage("Updated ${newName.trim()}")
+            } else {
+                emitMessage("Update failed")
+            }
         }
     }
 
@@ -284,7 +510,15 @@ class ClassViewModel(
         val students = dataState.value.students.filter { it.standardId == subject.standardId }
         viewModelScope.launch {
             val res = repository.deleteSubject(subject, students, currentUserId)
-            emitMessage(if (res.isSuccess) "Deleted ${subject.name}" else "Delete failed")
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    sm.deleteSubject(uid, subject.id)
+                    pushStandardStudentsAndReports(uid, sm, subject.standardId)
+                }
+                emitMessage("Deleted ${subject.name}")
+            } else {
+                emitMessage("Delete failed")
+            }
         }
     }
 
@@ -332,8 +566,19 @@ class ClassViewModel(
                 userId = currentUserId,
             )
             val assignedId = res.getOrNull()
-            if (assignedId != null) emitMessage("Added $trimmed • ID: $assignedId")
-            else emitMessage("Could not add student: ${res.exceptionOrNull()?.localizedMessage}")
+            if (assignedId != null) {
+                launchCloud { uid, sm ->
+                    val entity = repository.localDao.getAllStudents(currentUserId)
+                        .firstOrNull { normalizeCustomId(it.customId) == normalizeCustomId(assignedId) }
+                    if (entity != null) {
+                        sm.pushStudent(uid, entity)
+                        syncSingleParentReport(uid, sm, entity)
+                    }
+                }
+                emitMessage("Added $trimmed • ID: $assignedId")
+            } else {
+                emitMessage("Could not add student: ${res.exceptionOrNull()?.localizedMessage}")
+            }
         }
     }
 
@@ -354,6 +599,11 @@ class ClassViewModel(
             )
             val result = res.getOrNull()
             if (result != null) {
+                if (result.added > 0) {
+                    launchCloud { uid, sm ->
+                        pushStandardStudentsAndReports(uid, sm, standardId)
+                    }
+                }
                 val msg = buildString {
                     append("Added ${result.added} student${if (result.added == 1) "" else "s"}")
                     if (result.skippedDuplicates > 0) {
@@ -400,6 +650,7 @@ class ClassViewModel(
             onError("Student ID \"$normId\" is already used by another student.")
             return
         }
+        val oldCustomId = normalizeCustomId(student.customId)
         onError(null)
         viewModelScope.launch {
             val res = repository.updateStudent(
@@ -413,7 +664,22 @@ class ClassViewModel(
                 customId = normId,
                 userId = currentUserId,
             )
-            emitMessage(if (res.isSuccess) "Updated $trimmed" else "Update failed: ${res.exceptionOrNull()?.localizedMessage}")
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    val updated = repository.localDao.getStudentById(currentUserId, student.id)
+                    if (updated != null) {
+                        val newCustomId = normalizeCustomId(updated.customId)
+                        if (oldCustomId.isNotBlank() && oldCustomId != newCustomId) {
+                            sm.deleteParentReport(oldCustomId)
+                        }
+                        sm.pushStudent(uid, updated)
+                        syncSingleParentReport(uid, sm, updated)
+                    }
+                }
+                emitMessage("Updated $trimmed")
+            } else {
+                emitMessage("Update failed: ${res.exceptionOrNull()?.localizedMessage}")
+            }
         }
     }
 
@@ -434,6 +700,7 @@ class ClassViewModel(
                 userId = currentUserId,
             )
             if (res.isSuccess) {
+                pushStudentAndReportToCloud(student.id)
                 emitMessage("Saved fees for ${student.name}")
             } else {
                 emitMessage("Could not save fee details.")
@@ -459,8 +726,8 @@ class ClassViewModel(
             )
             val updatedPaid = res.getOrNull()
             if (updatedPaid != null) {
-                val formatted = com.example.data.formatFeeAmount(amount)
-                emitMessage("Added $formatted payment for ${student.name}")
+                pushStudentAndReportToCloud(student.id)
+                emitMessage("Added ${formatFeeAmount(amount)} payment for ${student.name}")
             } else {
                 emitMessage("Could not add fee payment.")
             }
@@ -484,6 +751,9 @@ class ClassViewModel(
             )
             val count = res.getOrNull()
             if (count != null) {
+                if (count > 0) {
+                    launchCloud { uid, sm -> pushStandardStudentsAndReports(uid, sm, standardId) }
+                }
                 emitMessage(
                     if (count == 0) "All students already have fees set"
                     else "Updated fees for $count student${if (count == 1) "" else "s"}"
@@ -498,9 +768,23 @@ class ClassViewModel(
         val snapshot = dataState.value
         val sheets = snapshot.attendanceSheets.filter { it.standardId == student.standardId }
         val tests = snapshot.tests.filter { it.standardId == student.standardId }
+        val affectedSheetIds = sheets.filter { it.records.containsKey(student.id) }.map { it.id }
+        val suffix = "__${student.id}"
+        val affectedTestIds = tests.filter { t -> t.marks.keys.any { it.endsWith(suffix) } }.map { it.id }
         viewModelScope.launch {
             val res = repository.deleteStudentCascade(student, sheets, tests, currentUserId)
-            emitMessage(if (res.isSuccess) "Removed ${student.name}" else "Remove failed")
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    sm.deleteStudent(uid, student.id)
+                    if (student.customId.isNotBlank()) sm.deleteParentReport(student.customId)
+                    val dao = repository.localDao
+                    affectedSheetIds.forEach { sid -> dao.getAttendanceById(currentUserId, sid)?.let { sm.pushAttendance(uid, it) } }
+                    affectedTestIds.forEach { tid -> dao.getTestById(currentUserId, tid)?.let { sm.pushTest(uid, it) } }
+                }
+                emitMessage("Removed ${student.name}")
+            } else {
+                emitMessage("Remove failed")
+            }
         }
     }
 
@@ -517,6 +801,10 @@ class ClassViewModel(
             val res = repository.createAttendanceSheet(standardId, title, subjectName, date, currentUserId)
             val id = res.getOrNull()
             if (id != null) {
+                launchCloud { uid, sm ->
+                    repository.localDao.getAttendanceById(currentUserId, id)?.let { sm.pushAttendance(uid, it) }
+                    syncStandardParentReports(uid, sm, standardId)
+                }
                 emitMessage("Created attendance sheet")
                 onCreated(id)
             } else {
@@ -528,16 +816,30 @@ class ClassViewModel(
     fun saveAttendanceSheet(sheet: AttendanceSheetItem) {
         viewModelScope.launch {
             val res = repository.updateAttendanceSheet(sheet, currentUserId)
-            if (res.isFailure) {
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    repository.localDao.getAttendanceById(currentUserId, sheet.id)?.let { sm.pushAttendance(uid, it) }
+                    syncStandardParentReports(uid, sm, sheet.standardId)
+                }
+            } else {
                 emitMessage("Could not save attendance: ${res.exceptionOrNull()?.localizedMessage}")
             }
         }
     }
 
     fun deleteAttendanceSheet(sheetId: String) {
+        val standardId = dataState.value.attendanceSheets.firstOrNull { it.id == sheetId }?.standardId
         viewModelScope.launch {
             val res = repository.deleteAttendanceSheet(sheetId, currentUserId)
-            emitMessage(if (res.isSuccess) "Attendance sheet deleted" else "Delete failed")
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    sm.deleteAttendance(uid, sheetId)
+                    if (standardId != null) syncStandardParentReports(uid, sm, standardId)
+                }
+                emitMessage("Attendance sheet deleted")
+            } else {
+                emitMessage("Delete failed")
+            }
         }
     }
 
@@ -555,6 +857,9 @@ class ClassViewModel(
             val res = repository.createTestRecord(standardId, className, testName, date, subjects, currentUserId)
             val id = res.getOrNull()
             if (id != null) {
+                launchCloud { uid, sm ->
+                    repository.localDao.getTestById(currentUserId, id)?.let { sm.pushTest(uid, it) }
+                }
                 emitMessage("Created \"$testName\"")
                 onCreated(id)
             } else {
@@ -566,16 +871,30 @@ class ClassViewModel(
     fun saveTestRecord(test: TestRecordItem) {
         viewModelScope.launch {
             val res = repository.updateTestRecord(test, currentUserId)
-            if (res.isFailure) {
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    repository.localDao.getTestById(currentUserId, test.id)?.let { sm.pushTest(uid, it) }
+                    syncStandardParentReports(uid, sm, test.standardId)
+                }
+            } else {
                 emitMessage("Could not save marks: ${res.exceptionOrNull()?.localizedMessage}")
             }
         }
     }
 
     fun deleteTestRecord(testId: String) {
+        val standardId = dataState.value.tests.firstOrNull { it.id == testId }?.standardId
         viewModelScope.launch {
             val res = repository.deleteTestRecord(testId, currentUserId)
-            emitMessage(if (res.isSuccess) "Test deleted" else "Delete failed")
+            if (res.isSuccess) {
+                launchCloud { uid, sm ->
+                    sm.deleteTest(uid, testId)
+                    if (standardId != null) syncStandardParentReports(uid, sm, standardId)
+                }
+                emitMessage("Test deleted")
+            } else {
+                emitMessage("Delete failed")
+            }
         }
     }
 
@@ -597,16 +916,34 @@ class ClassViewModel(
     fun importBackupJson(json: String) {
         viewModelScope.launch {
             val res = repository.importBackupJson(json, currentUserId)
+            if (res.isSuccess && _cloudUserId.value != null) {
+                syncAllNow()
+            }
             emitMessage(res.getOrElse { "Import failed: ${it.localizedMessage}" })
         }
     }
 
     fun eraseAllLocalData(onComplete: (Boolean) -> Unit = {}) {
+        val oldSnapshot = dataState.value
         _selectedStandardId.value = null
         viewModelScope.launch {
             val res = repository.deleteAllUserData(currentUserId)
             if (res.isSuccess) {
-                emitMessage("All local data erased")
+                launchCloud { uid, sm ->
+                    oldSnapshot.standards.forEach { sm.deleteStandard(uid, it.id) }
+                    oldSnapshot.subjects.forEach { sm.deleteSubject(uid, it.id) }
+                    oldSnapshot.students.forEach { stu ->
+                        sm.deleteStudent(uid, stu.id)
+                        if (stu.customId.isNotBlank()) sm.deleteParentReport(stu.customId)
+                    }
+                    oldSnapshot.attendanceSheets.forEach { sm.deleteAttendance(uid, it.id) }
+                    oldSnapshot.tests.forEach { sm.deleteTest(uid, it.id) }
+                    repository.localDao.getProfile(currentUserId)?.let { sm.pushProfile(uid, it) }
+                }
+                emitMessage(
+                    if (_cloudUserId.value != null) "All cloud and local data erased"
+                    else "All local data erased"
+                )
                 onComplete(true)
             } else {
                 emitMessage("Could not erase data: ${res.exceptionOrNull()?.localizedMessage}")
@@ -614,6 +951,107 @@ class ClassViewModel(
             }
         }
     }
+
+    // ---- Internal Cloud Sync Helpers ----
+
+    private fun launchCloud(block: suspend (uid: String, sm: FirestoreSyncManager) -> Unit) {
+        val uid = _cloudUserId.value ?: return
+        val sm = syncManager ?: return
+        viewModelScope.launch {
+            try {
+                block(uid, sm)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Background cloud push failed", e)
+            }
+        }
+    }
+
+    private fun pushCurrentProfileToCloud() {
+        launchCloud { uid, sm ->
+            repository.localDao.getProfile(currentUserId)?.let { sm.pushProfile(uid, it) }
+        }
+    }
+
+    private fun pushStudentAndReportToCloud(studentId: String) {
+        launchCloud { uid, sm ->
+            val entity = repository.localDao.getStudentById(currentUserId, studentId) ?: return@launchCloud
+            sm.pushStudent(uid, entity)
+            syncSingleParentReport(uid, sm, entity)
+        }
+    }
+
+    private fun pushStandardStructureToCloud(standardId: String) {
+        launchCloud { uid, sm ->
+            val dao = repository.localDao
+            dao.getAllSubjects(currentUserId).filter { it.standardId == standardId }.forEach { sm.pushSubject(uid, it) }
+            pushStandardStudentsAndReports(uid, sm, standardId)
+        }
+    }
+
+    private suspend fun pushStandardStudentsAndReports(uid: String, sm: FirestoreSyncManager, standardId: String) {
+        val dao = repository.localDao
+        val students = dao.getAllStudents(currentUserId).filter { it.standardId == standardId }
+        students.forEach { sm.pushStudent(uid, it) }
+        syncStandardParentReports(uid, sm, standardId)
+    }
+
+    private suspend fun syncSingleParentReport(uid: String, sm: FirestoreSyncManager, student: CachedStudentEntity) {
+        if (student.customId.isBlank()) return
+        val dao = repository.localDao
+        val schoolName = dao.getProfile(currentUserId)?.schoolName?.ifBlank { DEFAULT_CLASS_NAME } ?: DEFAULT_CLASS_NAME
+        val stdName = dao.getStandardById(currentUserId, student.standardId)?.name.orEmpty()
+        val subjects = dao.getAllSubjects(currentUserId).filter { it.standardId == student.standardId }.map { it.toDomain() }
+        val sheets = dao.getAllAttendance(currentUserId).filter { it.standardId == student.standardId }.map { it.toDomain() }
+        val tests = dao.getAllTests(currentUserId).filter { it.standardId == student.standardId }.map { it.toDomain() }
+        sm.syncParentReport(uid, schoolName, stdName, student.toDomain(), subjects, sheets, tests)
+    }
+
+    private suspend fun syncStandardParentReports(uid: String, sm: FirestoreSyncManager, standardId: String) {
+        val dao = repository.localDao
+        val std = dao.getStandardById(currentUserId, standardId) ?: return
+        val schoolName = dao.getProfile(currentUserId)?.schoolName?.ifBlank { DEFAULT_CLASS_NAME } ?: DEFAULT_CLASS_NAME
+        val subjects = dao.getAllSubjects(currentUserId).filter { it.standardId == standardId }.map { it.toDomain() }
+        val students = dao.getAllStudents(currentUserId).filter { it.standardId == standardId }.map { it.toDomain() }
+        val sheets = dao.getAllAttendance(currentUserId).filter { it.standardId == standardId }.map { it.toDomain() }
+        val tests = dao.getAllTests(currentUserId).filter { it.standardId == standardId }.map { it.toDomain() }
+        sm.syncAllParentReports(uid, schoolName, listOf(std.toDomain()), subjects, students, sheets, tests)
+    }
+
+    private fun CachedStandardEntity.toDomain() = StandardItem(id, name, createdAtMillis, updatedAtMillis)
+    private fun CachedSubjectEntity.toDomain() = SubjectItem(id, standardId, name, maxMarks, sortOrder)
+    private fun CachedStudentEntity.toDomain() = StudentItem(
+        id = id,
+        standardId = standardId,
+        name = name,
+        subjectIds = CacheJson.decodeStringList(subjectIdsJson),
+        rollOrder = rollOrder,
+        parentPhone = parentPhone,
+        totalFees = totalFees,
+        paidFees = paidFees,
+        feeDueDate = feeDueDate,
+        customId = customId,
+    )
+    private fun CachedAttendanceEntity.toDomain() = AttendanceSheetItem(
+        id = id,
+        standardId = standardId,
+        title = title,
+        subjectName = subjectName,
+        date = date,
+        records = CacheJson.decodeStringMap(recordsJson),
+        updatedAtMillis = updatedAtMillis,
+    )
+    private fun CachedTestEntity.toDomain() = TestRecordItem(
+        id = id,
+        standardId = standardId,
+        className = className,
+        testName = testName,
+        date = date,
+        subjectMaxMarks = CacheJson.decodeIntMap(subjectMaxMarksJson),
+        marks = CacheJson.decodeStringMap(marksJson),
+        updatedAtMillis = updatedAtMillis,
+    )
 
     private companion object {
         const val TAG = "ClassViewModel"

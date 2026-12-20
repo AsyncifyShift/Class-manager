@@ -6,6 +6,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+const val DEFAULT_CLASS_NAME = "Educate Academy"
+
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     LIGHT("Light"),

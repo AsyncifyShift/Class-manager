@@ -30,6 +30,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,6 +78,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import com.example.data.DEFAULT_CLASS_NAME
 import com.example.data.ThemeMode
 import com.example.data.todayIsoDate
 import com.example.export.ClassDataSharer
@@ -84,6 +91,15 @@ fun ProfileScreen(
     snapshot: ClassDataSnapshot,
     themeMode: ThemeMode,
     hasOwnerPin: Boolean,
+    cloudUserEmail: String? = null,
+    isCloudSignedIn: Boolean = false,
+    cloudSynced: Boolean = false,
+    isMigrating: Boolean = false,
+    isGoogleSigningIn: Boolean = false,
+    syncError: String? = null,
+    onGoogleSignIn: () -> Unit = {},
+    onSyncAllNow: () -> Unit = {},
+    onSignOutGoogle: () -> Unit = {},
     onBack: () -> Unit,
     onSaveProfile: (String, String, ThemeMode) -> Unit,
     onSetTheme: (ThemeMode) -> Unit,
@@ -100,7 +116,7 @@ fun ProfileScreen(
     val scope = rememberCoroutineScope()
 
     val initialName = snapshot.profile?.displayName?.ifBlank { "Teacher" } ?: "Teacher"
-    val initialSchool = snapshot.profile?.schoolName.orEmpty()
+    val initialSchool = snapshot.profile?.schoolName?.ifBlank { DEFAULT_CLASS_NAME } ?: DEFAULT_CLASS_NAME
 
     var displayName by remember(initialName) { mutableStateOf(initialName) }
     var schoolName by remember(initialSchool) { mutableStateOf(initialSchool) }
@@ -229,7 +245,10 @@ fun ProfileScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "Stored on this phone (no sign-in)",
+                                text = when {
+                                    isCloudSignedIn -> cloudUserEmail.orEmpty().ifBlank { "Connected to Google Cloud" }
+                                    else -> "On-device mode (sign in to sync)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -252,7 +271,8 @@ fun ProfileScreen(
                     OutlinedTextField(
                         value = schoolName,
                         onValueChange = { schoolName = it },
-                        label = { Text("School / Institute name (optional)") },
+                        label = { Text("Class / Institute name") },
+                        placeholder = { Text(DEFAULT_CLASS_NAME) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -270,6 +290,146 @@ fun ProfileScreen(
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Save Profile")
+                    }
+                }
+            }
+
+            // Cloud Backup & Multi-Device Sync Card
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.extColors.cardBorder, RoundedCornerShape(22.dp)),
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val icon = when {
+                                isMigrating -> Icons.Rounded.CloudSync
+                                isCloudSignedIn && cloudSynced -> Icons.Rounded.CloudDone
+                                else -> Icons.Rounded.CloudOff
+                            }
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isCloudSignedIn && cloudSynced) MaterialTheme.extColors.greenText else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "Cloud Backup & Sync",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = when {
+                                isCloudSignedIn && cloudSynced -> MaterialTheme.extColors.greenBg
+                                isCloudSignedIn -> MaterialTheme.extColors.yellowBg
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            },
+                        ) {
+                            Text(
+                                text = when {
+                                    isMigrating -> "Syncing"
+                                    isCloudSignedIn && cloudSynced -> "Synced"
+                                    isCloudSignedIn -> "Paused"
+                                    else -> "Off"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    isCloudSignedIn && cloudSynced -> MaterialTheme.extColors.greenText
+                                    isCloudSignedIn -> MaterialTheme.extColors.yellowText
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = when {
+                            isCloudSignedIn && !syncError.isNullOrBlank() -> syncError
+                            isCloudSignedIn -> "Your students, marks, attendance, fees, and Parent Portal IDs sync automatically across phones using ${cloudUserEmail.orEmpty().ifBlank { "your Google account" }}."
+                            else -> "Sign in with Google to save ${schoolName.ifBlank { DEFAULT_CLASS_NAME }} data in the cloud so it stays safe even if you switch phones. Existing on-device data uploads automatically."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (isCloudSignedIn) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = onSyncAllNow,
+                                enabled = !isMigrating,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("sync_cloud_now_button"),
+                            ) {
+                                if (isMigrating) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Syncing...")
+                                } else {
+                                    Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Sync Now")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onSignOutGoogle,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("sign_out_google_button"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sign Out")
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onGoogleSignIn,
+                            enabled = !isGoogleSigningIn,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_google_signin_button"),
+                        ) {
+                            if (isGoogleSigningIn) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Connecting...")
+                            } else {
+                                Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Sign in with Google")
+                            }
+                        }
                     }
                 }
             }
@@ -453,7 +613,7 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         OutlinedButton(
-                            onClick = { exportLauncher.launch("ClassManagement_Backup_${todayIsoDate()}.json") },
+                            onClick = { exportLauncher.launch("EducateAcademy_Backup_${todayIsoDate()}.json") },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -517,7 +677,7 @@ fun ProfileScreen(
             ) {
                 Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Erase All Local Data")
+                Text(if (isCloudSignedIn) "Erase All Data" else "Erase All Local Data")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -572,8 +732,12 @@ fun ProfileScreen(
 
     if (showEraseConfirm) {
         ConfirmDeleteDialog(
-            title = "Erase all data on this phone?",
-            message = "This permanently deletes all standards, students, attendance sheets, and marks stored on this device. Export or share a backup first if you want to keep a copy.",
+            title = if (isCloudSignedIn) "Erase all cloud & local data?" else "Erase all data on this phone?",
+            message = if (isCloudSignedIn) {
+                "This permanently deletes all standards, students, attendance sheets, marks, and parent portal records from both this phone and your Google cloud backup. Export a backup first if you want to keep a copy."
+            } else {
+                "This permanently deletes all standards, students, attendance sheets, and marks stored on this device. Export or share a backup first if you want to keep a copy."
+            },
             confirmLabel = "Erase Everything",
             onConfirm = {
                 showEraseConfirm = false

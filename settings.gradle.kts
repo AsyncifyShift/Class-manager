@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Class Management"
+rootProject.name = "Educate Academy"
 
 include(":app")

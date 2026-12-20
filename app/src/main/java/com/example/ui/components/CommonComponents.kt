@@ -304,7 +304,7 @@ fun PosterPreviewDialog(
                                     PosterSharer.savePosterToGallery(context, bitmap, fileNameNoExt)
                                         .onSuccess {
                                             saved = true
-                                            onMessage("Saved ✔ to Pictures/ClassManagement")
+                                            onMessage("Saved ✔ to Pictures/EducateAcademy")
                                         }
                                         .onFailure {
                                             onMessage("Save blocked — try Share or screenshot the preview.")

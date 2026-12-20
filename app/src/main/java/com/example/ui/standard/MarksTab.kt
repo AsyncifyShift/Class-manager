@@ -450,7 +450,7 @@ fun MarksTab(
                             )
                             val fileName = "${sanitizeFileSegment(activeTest.className.ifBlank { standardName })}_${sanitizeFileSegment(activeTest.testName)}_${sanitizeFileSegment(activeSubject?.name ?: "Marks")}"
                             PosterSharer.savePosterToGallery(context, bmp, fileName)
-                                .onSuccess { onMessage("Saved ✔ to Pictures/ClassManagement") }
+                                .onSuccess { onMessage("Saved ✔ to Pictures/EducateAcademy") }
                                 .onFailure { previewPoster = bmp to fileName }
                         },
                         shape = RoundedCornerShape(14.dp),

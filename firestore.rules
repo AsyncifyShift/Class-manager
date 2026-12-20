@@ -2,12 +2,12 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global safety net: deny everything by default
+    // Global safety net: default-deny everything
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // ---- Shared hardened helpers ----
+    // ---- Shared Security Helpers ----
     function isSignedIn() {
       return request.auth != null;
     }
@@ -32,197 +32,227 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
-    // ---- Entity validators ----
-    function isValidTeacherProfile(data, userId) {
+    function isValidNumber(n) {
+      return (n is int || n is float) && n >= 0 && n <= 100000000;
+    }
+
+    // ---- Entity Validation Helpers ----
+
+    function isValidProfile(data, userId) {
       return data.userId == userId &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-             data.schoolName is string && data.schoolName.size() <= 120 &&
-             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
-             data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
-             data.starterSeeded is bool &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.schoolName is string && data.schoolName.size() <= 120 &&
+        data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+        data.starterSeeded is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
     }
 
     function isValidStandard(data, userId) {
       return data.userId == userId &&
-             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+        data.updatedAtMillis is int && data.updatedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
     }
 
     function isValidSubject(data, userId) {
       return data.userId == userId &&
-             isValidId(data.standardId) &&
-             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
-             data.maxMarks is int && data.maxMarks >= 1 && data.maxMarks <= 10000 &&
-             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+        data.standardId is string && isValidId(data.standardId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.maxMarks is int && data.maxMarks >= 1 && data.maxMarks <= 10000 &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
     }
 
     function isValidStudent(data, userId) {
       return data.userId == userId &&
-             isValidId(data.standardId) &&
-             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-             data.subjectIds is list && data.subjectIds.size() <= 50 &&
-             (data.subjectIds.size() == 0 || data.subjectIds[0] is string) &&
-             data.rollOrder is int && data.rollOrder >= 0 && data.rollOrder <= 100000 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+        data.standardId is string && isValidId(data.standardId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.subjectIds is list && data.subjectIds.size() <= 50 &&
+        (data.subjectIds.size() == 0 || data.subjectIds[0] is string) &&
+        data.rollOrder is int && data.rollOrder >= 0 && data.rollOrder <= 100000 &&
+        data.parentPhone is string && data.parentPhone.size() <= 24 &&
+        isValidNumber(data.totalFees) &&
+        isValidNumber(data.paidFees) &&
+        data.feeDueDate is string && data.feeDueDate.size() <= 40 &&
+        data.customId is string && data.customId.size() <= 24 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
     }
 
-    function isValidAttendanceSheet(data, userId) {
+    function isValidAttendance(data, userId) {
       return data.userId == userId &&
-             isValidId(data.standardId) &&
-             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
-             data.subjectName is string && data.subjectName.size() <= 80 &&
-             data.date is string && data.date.size() >= 1 && data.date.size() <= 20 &&
-             data.records is map && data.records.size() <= 500 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+        data.standardId is string && isValidId(data.standardId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.subjectName is string && data.subjectName.size() <= 80 &&
+        data.date is string && data.date.size() <= 24 &&
+        data.records is map && data.records.size() <= 500 &&
+        data.updatedAtMillis is int && data.updatedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
     }
 
-    function isValidTestRecord(data, userId) {
+    function isValidTest(data, userId) {
       return data.userId == userId &&
-             isValidId(data.standardId) &&
-             data.className is string && data.className.size() <= 100 &&
-             data.testName is string && data.testName.size() >= 1 && data.testName.size() <= 120 &&
-             data.date is string && data.date.size() <= 20 &&
-             data.subjectMaxMarks is map && data.subjectMaxMarks.size() <= 60 &&
-             data.marks is map && data.marks.size() <= 5000 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+        data.standardId is string && isValidId(data.standardId) &&
+        data.className is string && data.className.size() <= 100 &&
+        data.testName is string && data.testName.size() >= 1 && data.testName.size() <= 120 &&
+        data.date is string && data.date.size() <= 24 &&
+        data.subjectMaxMarks is map && data.subjectMaxMarks.size() <= 100 &&
+        data.marks is map && data.marks.size() <= 5000 &&
+        data.updatedAtMillis is int && data.updatedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
     }
 
-    // ---- Teacher Profile (PII strictly owner-only) ----
+    function isValidParentReport(data, customId) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.customId == customId && customId.size() >= 1 && customId.size() <= 24 &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100 &&
+        data.standardName is string && data.standardName.size() <= 80 &&
+        data.schoolName is string && data.schoolName.size() <= 120 &&
+        isValidNumber(data.totalFees) &&
+        isValidNumber(data.paidFees) &&
+        data.feeDueDate is string && data.feeDueDate.size() <= 40 &&
+        data.attendanceEntries is list && data.attendanceEntries.size() <= 300 &&
+        data.testEntries is list && data.testEntries.size() <= 100 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // ---- Private Teacher Subcollections (100% owner-isolated) ----
+
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if isOwner(userId);
+      allow list, create, update, delete: if false;
 
-      allow create: if isOwner(userId) &&
-                       isValidId(userId) &&
-                       incoming().keys().hasAll(['userId', 'displayName', 'schoolName', 'themeMode', 'starterSeeded', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'schoolName', 'email', 'themeMode', 'starterSeeded', 'createdAt', 'updatedAt']) &&
-                       isValidTeacherProfile(incoming(), userId);
-
-      allow update: if isOwner(userId) &&
-                       isValidId(userId) &&
-                       isValidTeacherProfile(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolName', 'email', 'themeMode', 'starterSeeded', 'updatedAt']);
-
-      allow delete: if isOwner(userId) && isValidId(userId);
-
-      // ---- Standards ----
-      match /standards/{standardId} {
-        allow get: if isOwner(userId) && isValidId(standardId);
+      match /profile/{docId} {
         allow list: if isOwner(userId);
-
+        allow get: if isOwner(userId) && isValidId(docId);
         allow create: if isOwner(userId) &&
-                         isValidId(standardId) &&
-                         incoming().keys().hasAll(['userId', 'name', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'name', 'createdAt', 'updatedAt']) &&
-                         isValidStandard(incoming(), userId);
-
+          docId == 'main' &&
+          incoming().keys().hasAll(['userId', 'displayName', 'schoolName', 'themeMode', 'starterSeeded', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'displayName', 'schoolName', 'themeMode', 'starterSeeded', 'createdAt', 'updatedAt']) &&
+          isValidProfile(incoming(), userId);
         allow update: if isOwner(userId) &&
-                         isValidId(standardId) &&
-                         isValidStandard(incoming(), userId) &&
-                         incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+          docId == 'main' &&
+          isValidProfile(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolName', 'themeMode', 'starterSeeded', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(docId);
+      }
 
+      match /standards/{standardId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(standardId);
+        allow create: if isOwner(userId) &&
+          isValidId(standardId) &&
+          incoming().keys().hasAll(['userId', 'name', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+          isValidStandard(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(standardId) &&
+          isValidStandard(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'createdAtMillis', 'updatedAtMillis', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(standardId);
       }
 
-      // ---- Subjects ----
       match /subjects/{subjectId} {
-        allow get: if isOwner(userId) && isValidId(subjectId);
         allow list: if isOwner(userId);
-
+        allow get: if isOwner(userId) && isValidId(subjectId);
         allow create: if isOwner(userId) &&
-                         isValidId(subjectId) &&
-                         incoming().keys().hasAll(['userId', 'standardId', 'name', 'maxMarks', 'sortOrder', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'standardId', 'name', 'maxMarks', 'sortOrder', 'createdAt', 'updatedAt']) &&
-                         isValidSubject(incoming(), userId);
-
+          isValidId(subjectId) &&
+          incoming().keys().hasAll(['userId', 'standardId', 'name', 'maxMarks', 'sortOrder', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'standardId', 'name', 'maxMarks', 'sortOrder', 'createdAt', 'updatedAt']) &&
+          isValidSubject(incoming(), userId);
         allow update: if isOwner(userId) &&
-                         isValidId(subjectId) &&
-                         isValidSubject(incoming(), userId) &&
-                         incoming().userId == existing().userId &&
-                         incoming().standardId == existing().standardId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'maxMarks', 'sortOrder', 'updatedAt']);
-
+          isValidId(subjectId) &&
+          isValidSubject(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'name', 'maxMarks', 'sortOrder', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(subjectId);
       }
 
-      // ---- Students ----
       match /students/{studentId} {
-        allow get: if isOwner(userId) && isValidId(studentId);
         allow list: if isOwner(userId);
-
+        allow get: if isOwner(userId) && isValidId(studentId);
         allow create: if isOwner(userId) &&
-                         isValidId(studentId) &&
-                         incoming().keys().hasAll(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'createdAt', 'updatedAt']) &&
-                         isValidStudent(incoming(), userId);
-
+          isValidId(studentId) &&
+          incoming().keys().hasAll(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'createdAt', 'updatedAt']) &&
+          isValidStudent(incoming(), userId);
         allow update: if isOwner(userId) &&
-                         isValidId(studentId) &&
-                         isValidStudent(incoming(), userId) &&
-                         incoming().userId == existing().userId &&
-                         incoming().standardId == existing().standardId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subjectIds', 'rollOrder', 'updatedAt']);
-
+          isValidId(studentId) &&
+          isValidStudent(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'name', 'subjectIds', 'rollOrder', 'parentPhone', 'totalFees', 'paidFees', 'feeDueDate', 'customId', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(studentId);
       }
 
-      // ---- Attendance Sheets ----
       match /attendance/{sheetId} {
-        allow get: if isOwner(userId) && isValidId(sheetId);
         allow list: if isOwner(userId);
-
+        allow get: if isOwner(userId) && isValidId(sheetId);
         allow create: if isOwner(userId) &&
-                         isValidId(sheetId) &&
-                         incoming().keys().hasAll(['userId', 'standardId', 'title', 'subjectName', 'date', 'records', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'standardId', 'title', 'subjectName', 'date', 'records', 'createdAt', 'updatedAt']) &&
-                         isValidAttendanceSheet(incoming(), userId);
-
+          isValidId(sheetId) &&
+          incoming().keys().hasAll(['userId', 'standardId', 'title', 'subjectName', 'date', 'records', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'standardId', 'title', 'subjectName', 'date', 'records', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+          isValidAttendance(incoming(), userId);
         allow update: if isOwner(userId) &&
-                         isValidId(sheetId) &&
-                         isValidAttendanceSheet(incoming(), userId) &&
-                         incoming().userId == existing().userId &&
-                         incoming().standardId == existing().standardId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subjectName', 'date', 'records', 'updatedAt']);
-
+          isValidId(sheetId) &&
+          isValidAttendance(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'title', 'subjectName', 'date', 'records', 'updatedAtMillis', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(sheetId);
       }
 
-      // ---- Marks Tests ----
       match /tests/{testId} {
-        allow get: if isOwner(userId) && isValidId(testId);
         allow list: if isOwner(userId);
-
+        allow get: if isOwner(userId) && isValidId(testId);
         allow create: if isOwner(userId) &&
-                         isValidId(testId) &&
-                         incoming().keys().hasAll(['userId', 'standardId', 'className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'standardId', 'className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'createdAt', 'updatedAt']) &&
-                         isValidTestRecord(incoming(), userId);
-
+          isValidId(testId) &&
+          incoming().keys().hasAll(['userId', 'standardId', 'className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'standardId', 'className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+          isValidTest(incoming(), userId);
         allow update: if isOwner(userId) &&
-                         isValidId(testId) &&
-                         isValidTestRecord(incoming(), userId) &&
-                         incoming().userId == existing().userId &&
-                         incoming().standardId == existing().standardId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'updatedAt']);
-
+          isValidId(testId) &&
+          isValidTest(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['standardId', 'className', 'testName', 'date', 'subjectMaxMarks', 'marks', 'updatedAtMillis', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(testId);
       }
+    }
+
+    // ---- Non-PII Read-Only Parent Reports (Single-doc lookup by Student ID; NO listing) ----
+
+    match /parentReports/{customId} {
+      allow list: if false;
+      allow get: if isSignedIn() && isValidId(customId);
+      allow create: if isSignedIn() &&
+        isValidId(customId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().keys().hasAll(['ownerId', 'customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'attendanceEntries', 'testEntries', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'attendanceEntries', 'testEntries', 'createdAt', 'updatedAt']) &&
+        isValidParentReport(incoming(), customId);
+      allow update: if isSignedIn() &&
+        isValidId(customId) &&
+        isValidParentReport(incoming(), customId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['customId', 'studentName', 'standardName', 'schoolName', 'totalFees', 'paidFees', 'feeDueDate', 'attendanceEntries', 'testEntries', 'updatedAt']);
+      allow delete: if isSignedIn() &&
+        isValidId(customId) &&
+        existing().ownerId == request.auth.uid;
     }
   }
 }

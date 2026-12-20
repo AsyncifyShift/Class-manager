@@ -200,7 +200,7 @@ fun OpeningSplashScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.School,
-                            contentDescription = "Class Management",
+                            contentDescription = "Educate Academy",
                             tint = BrandIndigo,
                             modifier = Modifier.size(48.dp),
                         )
@@ -218,7 +218,7 @@ fun OpeningSplashScreen(
                 },
             ) {
                 Text(
-                    text = "Class Management",
+                    text = "Educate Academy",
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color.White,
@@ -226,7 +226,7 @@ fun OpeningSplashScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Smart, fast & offline on your phone",
+                    text = "Smart, fast & synced with the cloud",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFE0E7FF),
                     textAlign = TextAlign.Center,

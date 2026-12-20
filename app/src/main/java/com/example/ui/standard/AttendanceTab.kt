@@ -485,7 +485,7 @@ fun AttendanceTab(
                             )
                             val fileName = "${sanitizeFileSegment(standardName)}_Attendance_${sanitizeFileSegment(activeSheet.date)}"
                             PosterSharer.savePosterToGallery(context, bmp, fileName)
-                                .onSuccess { onMessage("Saved ✔ to Pictures/ClassManagement") }
+                                .onSuccess { onMessage("Saved ✔ to Pictures/EducateAcademy") }
                                 .onFailure { previewPoster = bmp to fileName }
                         },
                         shape = RoundedCornerShape(14.dp),

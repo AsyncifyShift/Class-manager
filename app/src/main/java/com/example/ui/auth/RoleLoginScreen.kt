@@ -37,8 +37,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FamilyRestroom
 import androidx.compose.material.icons.rounded.Info
@@ -49,9 +52,11 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -80,6 +85,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.CloudParentReport
+import com.example.data.DEFAULT_CLASS_NAME
 import com.example.data.StudentItem
 import com.example.data.ThemeMode
 import com.example.data.UserRole
@@ -96,13 +103,19 @@ fun RoleLoginScreen(
     schoolName: String,
     studentCount: Int,
     hasOwnerPin: Boolean,
+    cloudUserEmail: String?,
+    isCloudSignedIn: Boolean,
+    isGoogleSigningIn: Boolean,
     currentThemeMode: ThemeMode,
     isDarkNow: Boolean,
     onToggleTheme: () -> Unit,
+    onGoogleSignIn: () -> Unit,
     onVerifyOwnerPin: suspend (String) -> Boolean,
     onFindStudentByCustomId: (String) -> StudentItem?,
+    onFetchCloudParentReport: suspend (String) -> Result<CloudParentReport?>,
     onOwnerLoginSuccess: () -> Unit,
     onParentLoginSuccess: (StudentItem) -> Unit,
+    onCloudParentLoginSuccess: (CloudParentReport) -> Unit,
 ) {
     var selectedRole by rememberSaveable { mutableStateOf(UserRole.OWNER) }
     var ownerPin by remember { mutableStateOf("") }
@@ -112,6 +125,7 @@ fun RoleLoginScreen(
 
     var studentIdInput by rememberSaveable { mutableStateOf("") }
     var parentError by remember { mutableStateOf<String?>(null) }
+    var fetchingReport by remember { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
@@ -153,18 +167,48 @@ fun RoleLoginScreen(
             parentError = "Enter your child's Student ID."
             return
         }
-        val match = onFindStudentByCustomId(normalized)
-        if (match == null) {
-            parentError = if (studentCount == 0) {
-                "No students are saved on this phone yet. Ask the teacher to add or import class data."
-            } else {
-                "No student found with ID \"$normalized\". Check with the class teacher."
+        if (fetchingReport) return
+
+        // Prefer live cloud lookup when signed in with Google so parents see updates from any device.
+        if (isCloudSignedIn) {
+            fetchingReport = true
+            parentError = null
+            scope.launch {
+                val res = onFetchCloudParentReport(normalized)
+                fetchingReport = false
+                val cloudReport = res.getOrNull()
+                if (cloudReport != null) {
+                    onCloudParentLoginSuccess(cloudReport)
+                    return@launch
+                }
+                // Fallback to on-device student record if offline or not yet synced.
+                val localMatch = onFindStudentByCustomId(normalized)
+                if (localMatch != null) {
+                    onParentLoginSuccess(localMatch)
+                } else if (res.isFailure) {
+                    parentError = "Could not reach cloud right now. Check internet and try again."
+                } else {
+                    parentError = "No student found with ID \"$normalized\". Double-check the ID with Educate Academy."
+                }
             }
             return
         }
-        parentError = null
-        onParentLoginSuccess(match)
+
+        // Not signed in with Google yet: check local phone database as fallback.
+        val match = onFindStudentByCustomId(normalized)
+        if (match != null) {
+            parentError = null
+            onParentLoginSuccess(match)
+        } else {
+            parentError = if (studentCount == 0) {
+                "Sign in with Google above to load your child's live report from the cloud."
+            } else {
+                "No student found on this phone with ID \"$normalized\". Sign in with Google to search live cloud records."
+            }
+        }
     }
+
+    val titleName = schoolName.ifBlank { DEFAULT_CLASS_NAME }
 
     Column(
         modifier = Modifier
@@ -226,7 +270,7 @@ fun RoleLoginScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.School,
-                            contentDescription = "Class Management",
+                            contentDescription = titleName,
                             tint = BrandIndigo,
                             modifier = Modifier.size(38.dp),
                         )
@@ -236,7 +280,7 @@ fun RoleLoginScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
-                    text = if (schoolName.isNotBlank()) schoolName else "Class Management",
+                    text = titleName,
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -326,8 +370,11 @@ fun RoleLoginScreen(
                     if (role == UserRole.OWNER) {
                         OwnerLoginPanel(
                             teacherName = teacherName,
-                            schoolName = schoolName,
+                            schoolName = titleName,
                             hasOwnerPin = hasOwnerPin,
+                            cloudUserEmail = cloudUserEmail,
+                            isCloudSignedIn = isCloudSignedIn,
+                            isGoogleSigningIn = isGoogleSigningIn,
                             ownerPin = ownerPin,
                             pinVisible = pinVisible,
                             error = ownerError,
@@ -337,23 +384,29 @@ fun RoleLoginScreen(
                                 ownerError = null
                             },
                             onTogglePinVisible = { pinVisible = !pinVisible },
+                            onGoogleSignIn = onGoogleSignIn,
                             onSubmit = { submitOwner() },
                         )
                     } else {
                         ParentLoginPanel(
                             studentIdInput = studentIdInput,
+                            isCloudSignedIn = isCloudSignedIn,
+                            cloudUserEmail = cloudUserEmail,
+                            isGoogleSigningIn = isGoogleSigningIn,
+                            fetching = fetchingReport,
                             error = parentError,
                             onStudentIdChange = {
                                 studentIdInput = normalizeCustomId(it)
                                 parentError = null
                             },
+                            onGoogleSignIn = onGoogleSignIn,
                             onSubmit = { submitParent() },
                         )
                     }
                 }
             }
 
-            // Local Data Honesty Note
+            // Cloud Storage Info Note
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
@@ -372,9 +425,17 @@ fun RoleLoginScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = if (selectedRole == UserRole.OWNER) {
-                            "Owner has full access to manage classes, students, attendance, marks, fees, and settings. Everything stays saved on this phone."
+                            if (isCloudSignedIn) {
+                                "Cloud sync is active for $titleName. Your existing students, marks, attendance, and fees are backed up automatically and work offline too."
+                            } else {
+                                "Sign in with Google to back up $titleName to the cloud and sync across phones. Your existing on-device records are uploaded automatically."
+                            }
                         } else {
-                            "Parent access is read-only and shows only your child's attendance, marks, and remaining fees from this device's saved or imported class data."
+                            if (isCloudSignedIn) {
+                                "Connected to cloud. Enter your child's Student ID to view their latest attendance, marks, and remaining fees from any phone."
+                            } else {
+                                "Sign in with Google to load your child's live report from any phone, or enter the Student ID if saved on this device."
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -434,12 +495,16 @@ private fun OwnerLoginPanel(
     teacherName: String,
     schoolName: String,
     hasOwnerPin: Boolean,
+    cloudUserEmail: String?,
+    isCloudSignedIn: Boolean,
+    isGoogleSigningIn: Boolean,
     ownerPin: String,
     pinVisible: Boolean,
     error: String?,
     verifying: Boolean,
     onPinChange: (String) -> Unit,
     onTogglePinVisible: () -> Unit,
+    onGoogleSignIn: () -> Unit,
     onSubmit: () -> Unit,
 ) {
     Column(
@@ -474,12 +539,74 @@ private fun OwnerLoginPanel(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (schoolName.isNotBlank()) "$schoolName • Full Access" else "Full Owner Access",
+                    text = "$schoolName • Full Access",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+
+        // Cloud Backup Status / Google Sign-In
+        if (isCloudSignedIn) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.extColors.greenBg,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.extColors.greenText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Cloud Sync Active • ${cloudUserEmail.orEmpty().ifBlank { "Google Account" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.extColors.greenText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            OutlinedButton(
+                onClick = onGoogleSignIn,
+                enabled = !isGoogleSigningIn,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("owner_google_signin_button"),
+            ) {
+                if (isGoogleSigningIn) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Connecting to Google...")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.AccountCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Sign in with Google (Cloud Sync)",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
@@ -515,13 +642,13 @@ private fun OwnerLoginPanel(
         } else {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.extColors.greenBg,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = "Default Owner access is ready. You can set an optional Owner PIN in Settings to lock editing.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.extColors.greenText,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(12.dp),
                 )
             }
@@ -555,8 +682,13 @@ private fun OwnerLoginPanel(
 @Composable
 private fun ParentLoginPanel(
     studentIdInput: String,
+    isCloudSignedIn: Boolean,
+    cloudUserEmail: String?,
+    isGoogleSigningIn: Boolean,
+    fetching: Boolean,
     error: String?,
     onStudentIdChange: (String) -> Unit,
+    onGoogleSignIn: () -> Unit,
     onSubmit: () -> Unit,
 ) {
     Column(
@@ -596,6 +728,60 @@ private fun ParentLoginPanel(
             }
         }
 
+        if (isCloudSignedIn) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.extColors.greenBg,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.extColors.greenText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Live Cloud Lookup Ready (${cloudUserEmail.orEmpty().ifBlank { "Google" }})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.extColors.greenText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            OutlinedButton(
+                onClick = onGoogleSignIn,
+                enabled = !isGoogleSigningIn,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("parent_google_signin_button"),
+            ) {
+                if (isGoogleSigningIn) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Signing in...")
+                } else {
+                    Icon(Icons.Rounded.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Sign in with Google for Live Report",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
         OutlinedTextField(
             value = studentIdInput,
             onValueChange = onStudentIdChange,
@@ -605,7 +791,7 @@ private fun ParentLoginPanel(
             singleLine = true,
             isError = error != null,
             supportingText = error?.let { msg -> { Text(msg) } }
-                ?: { Text("Enter the unique ID provided by the teacher.") },
+                ?: { Text("Enter the unique ID provided by Educate Academy.") },
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Characters,
                 imeAction = ImeAction.Done,
@@ -619,23 +805,34 @@ private fun ParentLoginPanel(
 
         Button(
             onClick = onSubmit,
+            enabled = !fetching,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
                 .testTag("parent_login_button"),
         ) {
-            Text(
-                text = "View My Child's Report",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
+            if (fetching) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Loading Report...", fontWeight = FontWeight.Bold)
+            } else {
+                Text(
+                    text = "View My Child's Report",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

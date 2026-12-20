@@ -21,6 +21,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,12 +31,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.onGoogleSignInClicked
+import com.example.auth.signOutGoogle
 import com.example.data.ClassRepository
+import com.example.data.CloudParentReport
+import com.example.data.DEFAULT_CLASS_NAME
+import com.example.data.FirestoreSyncManager
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
 import com.example.data.UserRole
@@ -49,12 +57,17 @@ import com.example.ui.splash.OpeningSplashScreen
 import com.example.ui.standard.StandardDetailScreen
 import com.example.ui.state.ClassViewModel
 import com.example.ui.theme.ClassManagementTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 private sealed interface AppScreen {
     data object Splash : AppScreen
     data object Login : AppScreen
     data class ParentPortal(val studentId: String) : AppScreen
+    data class CloudParentPortal(val customId: String) : AppScreen
     data object Home : AppScreen
     data object FeesOverview : AppScreen
     data object Profile : AppScreen
@@ -64,7 +77,7 @@ private sealed interface AppScreen {
         get() = when (this) {
             Splash -> 0
             Login -> 1
-            is ParentPortal, Home -> 2
+            is ParentPortal, is CloudParentPortal, Home -> 2
             FeesOverview, Profile -> 3
             is StandardDetail -> 4
         }
@@ -85,7 +98,7 @@ class MainActivity : ComponentActivity() {
             }
 
             ClassManagementTheme(darkTheme = isDark) {
-                ClassManagementApp(
+                EducateAcademyApp(
                     themePrefs = themePrefs,
                     themeMode = savedTheme,
                     isDarkNow = isDark,
@@ -96,11 +109,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ClassManagementApp(
+private fun EducateAcademyApp(
     themePrefs: ThemePreferences,
     themeMode: ThemeMode,
     isDarkNow: Boolean,
 ) {
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context.applicationContext) }
+
     val vm: ClassViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -110,6 +126,7 @@ private fun ClassManagementApp(
                 ClassViewModel(
                     repository = ClassRepository(app),
                     themePrefs = themePrefs,
+                    syncManager = FirestoreSyncManager(app),
                 )
             }
         },
@@ -121,9 +138,18 @@ private fun ClassManagementApp(
     val savedRole by vm.savedRole.collectAsStateWithLifecycle(initialValue = UserRole.OWNER)
     val savedParentStudentId by vm.savedParentStudentId.collectAsStateWithLifecycle(initialValue = null)
 
+    val cloudUserEmail by vm.cloudUserEmail.collectAsStateWithLifecycle()
+    val cloudSynced by vm.cloudSynced.collectAsStateWithLifecycle()
+    val isMigrating by vm.isMigrating.collectAsStateWithLifecycle()
+    val syncError by vm.syncError.collectAsStateWithLifecycle()
+
+    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    var isGoogleSigningIn by remember { mutableStateOf(false) }
+
     var showSplash by remember { mutableStateOf(true) }
     var activeSessionRole by remember { mutableStateOf<UserRole?>(null) }
     var activeParentStudentId by remember { mutableStateOf<String?>(null) }
+    var activeCloudParentReport by remember { mutableStateOf<CloudParentReport?>(null) }
     var showProfile by remember { mutableStateOf(false) }
     var showFeesOverview by remember { mutableStateOf(false) }
     var standardInitialTab by remember { mutableIntStateOf(0) }
@@ -131,10 +157,67 @@ private fun ClassManagementApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose {
+            Firebase.auth.removeAuthStateListener(listener)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        attemptAutoSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onAuthSuccess = { user -> currentUser = user },
+            onUnauthenticated = { /* stay in on-device mode until user taps Google Sign-In */ },
+        )
+    }
+
+    LaunchedEffect(currentUser?.uid) {
+        val user = currentUser
+        if (user != null) {
+            vm.attachCloudUser(
+                uid = user.uid,
+                email = user.email,
+                displayName = user.displayName,
+            )
+        } else {
+            vm.detachCloudUser()
+        }
+    }
+
     LaunchedEffect(vm) {
         vm.snackbar.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
+    }
+
+    fun triggerGoogleSignIn() {
+        if (isGoogleSigningIn) return
+        isGoogleSigningIn = true
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onAuthSuccess = { user ->
+                isGoogleSigningIn = false
+                currentUser = user
+                scope.launch {
+                    snackbarHostState.showSnackbar("Signed in as ${user.email ?: "Google account"}")
+                }
+            },
+            onAuthError = { msg ->
+                isGoogleSigningIn = false
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+            onAuthCancelled = {
+                isGoogleSigningIn = false
+            },
+        )
     }
 
     val allTakenIdsUpper = remember(snapshot.students) {
@@ -151,13 +234,19 @@ private fun ClassManagementApp(
 
     val currentScreen: AppScreen = when {
         showSplash -> AppScreen.Splash
-        activeSessionRole == UserRole.PARENT && activeParentStudent != null -> AppScreen.ParentPortal(activeParentStudent.id)
+        activeSessionRole == UserRole.PARENT && activeCloudParentReport != null ->
+            AppScreen.CloudParentPortal(activeCloudParentReport!!.customId)
+        activeSessionRole == UserRole.PARENT && activeParentStudent != null ->
+            AppScreen.ParentPortal(activeParentStudent.id)
         activeSessionRole == UserRole.OWNER && showProfile -> AppScreen.Profile
         activeSessionRole == UserRole.OWNER && activeStandard != null -> AppScreen.StandardDetail(activeStandard.id)
         activeSessionRole == UserRole.OWNER && showFeesOverview -> AppScreen.FeesOverview
         activeSessionRole == UserRole.OWNER -> AppScreen.Home
         else -> AppScreen.Login
     }
+
+    val effectiveSchoolName = snapshot.profile?.schoolName?.ifBlank { DEFAULT_CLASS_NAME } ?: DEFAULT_CLASS_NAME
+    val isCloudSignedIn = currentUser != null
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -211,31 +300,67 @@ private fun ClassManagementApp(
                     AppScreen.Login -> {
                         RoleLoginScreen(
                             teacherName = snapshot.profile?.displayName?.ifBlank { "Teacher" } ?: "Teacher",
-                            schoolName = snapshot.profile?.schoolName.orEmpty(),
+                            schoolName = effectiveSchoolName,
                             studentCount = snapshot.students.size,
                             hasOwnerPin = hasOwnerPin,
+                            cloudUserEmail = cloudUserEmail ?: currentUser?.email,
+                            isCloudSignedIn = isCloudSignedIn,
+                            isGoogleSigningIn = isGoogleSigningIn,
                             currentThemeMode = themeMode,
                             isDarkNow = isDarkNow,
                             onToggleTheme = {
                                 val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
                                 vm.setThemeMode(next)
                             },
+                            onGoogleSignIn = { triggerGoogleSignIn() },
                             onVerifyOwnerPin = { vm.verifyOwnerPin(it) },
                             onFindStudentByCustomId = { vm.findStudentByCustomId(it) },
+                            onFetchCloudParentReport = { vm.fetchCloudParentReport(it) },
                             onOwnerLoginSuccess = {
                                 vm.saveSession(UserRole.OWNER, null)
                                 activeParentStudentId = null
+                                activeCloudParentReport = null
                                 activeSessionRole = UserRole.OWNER
                             },
                             onParentLoginSuccess = { student ->
                                 vm.openStandard(null)
                                 showProfile = false
                                 showFeesOverview = false
+                                activeCloudParentReport = null
                                 vm.saveSession(UserRole.PARENT, student.id)
                                 activeParentStudentId = student.id
                                 activeSessionRole = UserRole.PARENT
                             },
+                            onCloudParentLoginSuccess = { report ->
+                                vm.openStandard(null)
+                                showProfile = false
+                                showFeesOverview = false
+                                activeParentStudentId = null
+                                activeCloudParentReport = report
+                                activeSessionRole = UserRole.PARENT
+                            },
                         )
+                    }
+
+                    is AppScreen.CloudParentPortal -> {
+                        val report = activeCloudParentReport
+                        if (report != null) {
+                            ParentPortalScreen(
+                                report = report,
+                                currentThemeMode = themeMode,
+                                isDarkNow = isDarkNow,
+                                onToggleTheme = {
+                                    val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
+                                    vm.setThemeMode(next)
+                                },
+                                onLogout = {
+                                    vm.saveSession(UserRole.OWNER, null)
+                                    activeCloudParentReport = null
+                                    activeParentStudentId = null
+                                    activeSessionRole = null
+                                },
+                            )
+                        }
                     }
 
                     is AppScreen.ParentPortal -> {
@@ -255,7 +380,7 @@ private fun ClassManagementApp(
                                 snapshot.tests.filter { it.standardId == stdId }
                             }
                             ParentPortalScreen(
-                                schoolName = snapshot.profile?.schoolName.orEmpty(),
+                                schoolName = effectiveSchoolName,
                                 standardName = stdName,
                                 student = stu,
                                 subjects = stdSubjects,
@@ -270,6 +395,7 @@ private fun ClassManagementApp(
                                 onLogout = {
                                     vm.saveSession(UserRole.OWNER, null)
                                     activeParentStudentId = null
+                                    activeCloudParentReport = null
                                     activeSessionRole = null
                                 },
                             )
@@ -281,6 +407,23 @@ private fun ClassManagementApp(
                             snapshot = snapshot,
                             themeMode = themeMode,
                             hasOwnerPin = hasOwnerPin,
+                            cloudUserEmail = cloudUserEmail ?: currentUser?.email,
+                            isCloudSignedIn = isCloudSignedIn,
+                            cloudSynced = cloudSynced,
+                            isMigrating = isMigrating,
+                            isGoogleSigningIn = isGoogleSigningIn,
+                            syncError = syncError,
+                            onGoogleSignIn = { triggerGoogleSignIn() },
+                            onSyncAllNow = { vm.syncAllNow() },
+                            onSignOutGoogle = {
+                                signOutGoogle(credentialManager, scope) {
+                                    currentUser = null
+                                    vm.detachCloudUser()
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Signed out of Google Cloud")
+                                    }
+                                }
+                            },
                             onBack = { showProfile = false },
                             onSaveProfile = { name, school, mode -> vm.updateProfile(name, school, mode) },
                             onSetTheme = { vm.setThemeMode(it) },
@@ -310,7 +453,7 @@ private fun ClassManagementApp(
                                 snapshot.tests.filter { it.standardId == stdId }
                             }
                             StandardDetailScreen(
-                                schoolName = snapshot.profile?.schoolName.orEmpty(),
+                                schoolName = effectiveSchoolName,
                                 standard = std,
                                 subjects = stdSubjects,
                                 students = stdStudents,
@@ -379,6 +522,10 @@ private fun ClassManagementApp(
                             snapshot = snapshot,
                             currentThemeMode = themeMode,
                             isDarkNow = isDarkNow,
+                            isCloudSignedIn = isCloudSignedIn,
+                            cloudSynced = cloudSynced,
+                            isMigrating = isMigrating,
+                            syncError = syncError,
                             onToggleTheme = {
                                 val next = if (isDarkNow) ThemeMode.LIGHT else ThemeMode.DARK
                                 vm.setThemeMode(next)
@@ -387,7 +534,6 @@ private fun ClassManagementApp(
                                 vm.openStandard(null)
                                 showProfile = false
                                 showFeesOverview = false
-                                vm.saveSession(UserRole.OWNER, null)
                                 activeSessionRole = null
                             },
                             onOpenProfile = { showProfile = true },

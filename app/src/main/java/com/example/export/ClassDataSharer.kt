@@ -26,7 +26,7 @@ object ClassDataSharer {
             ?.forEach { it.delete() }
 
         val safeLabel = sanitizeFileSegment(label)
-        val fileName = "ClassManagement_${safeLabel}_${todayIsoDate()}.json"
+        val fileName = "EducateAcademy_${safeLabel}_${todayIsoDate()}.json"
         val file = File(shareDir, fileName)
         file.writeText(jsonContent, Charsets.UTF_8)
 
@@ -39,10 +39,10 @@ object ClassDataSharer {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/json"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Class Management Data — $label")
+            putExtra(Intent.EXTRA_SUBJECT, "Educate Academy Data — $label")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "Class data file for \"$label\". Save this file on the other phone, then open Class Management → Settings → Import JSON.",
+                "Class data file for \"$label\". Save this file on the other phone, then open Educate Academy → Settings → Import JSON.",
             )
             clipData = ClipData.newRawUri(fileName, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

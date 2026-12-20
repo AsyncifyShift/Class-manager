@@ -21,6 +21,8 @@ class ClassRepository(
         private const val TAG = "ClassRepository"
     }
 
+    val localDao: ClassDao get() = dao
+
     // ---- Reactive Room-backed Flows (100% on-device storage) ----
 
     fun observeCachedProfile(userId: String = LOCAL_USER_ID): Flow<TeacherProfileItem?> =
@@ -122,12 +124,14 @@ class ClassRepository(
                 CachedProfileEntity(
                     userId = userId,
                     displayName = "Teacher",
-                    schoolName = "",
+                    schoolName = DEFAULT_CLASS_NAME,
                     email = "",
                     themeMode = ThemeMode.SYSTEM.name,
                     starterSeeded = true,
                 )
             )
+        } else if (existingProfile.schoolName.isBlank()) {
+            dao.upsertProfile(existingProfile.copy(schoolName = DEFAULT_CLASS_NAME))
         }
     }
 
@@ -951,9 +955,10 @@ class ClassRepository(
                 val name = profileObj.optString("displayName").trim().take(80)
                     .ifEmpty { existing?.displayName ?: "Teacher" }
                 val school = profileObj.optString("schoolName").trim().take(120)
+                    .ifEmpty { existing?.schoolName?.ifBlank { DEFAULT_CLASS_NAME } ?: DEFAULT_CLASS_NAME }
                 val mode = ThemeMode.fromRaw(profileObj.optString("themeMode")).name
                 dao.upsertProfile(
-                    CachedProfileEntity(userId, name, school, "", mode, starterSeeded = true)
+                    CachedProfileEntity(userId, name, school, existing?.email.orEmpty(), mode, starterSeeded = true)
                 )
             }
 
@@ -1119,7 +1124,7 @@ class ClassRepository(
             CachedProfileEntity(
                 userId = userId,
                 displayName = "Teacher",
-                schoolName = "",
+                schoolName = DEFAULT_CLASS_NAME,
                 email = "",
                 themeMode = ThemeMode.SYSTEM.name,
                 starterSeeded = true,

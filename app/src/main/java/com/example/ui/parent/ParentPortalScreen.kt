@@ -77,6 +77,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AttendanceSheetItem
+import com.example.data.CloudParentReport
+import com.example.data.DEFAULT_CLASS_NAME
 import com.example.data.FeeStatus
 import com.example.data.MarkGrade
 import com.example.data.StudentItem
@@ -139,11 +141,6 @@ fun ParentPortalScreen(
     onToggleTheme: () -> Unit,
     onLogout: () -> Unit,
 ) {
-    var selectedTab by rememberSaveable(student.id) { mutableIntStateOf(0) }
-    var showLogoutDialog by remember { mutableStateOf(false) }
-
-    BackHandler { showLogoutDialog = true }
-
     val attendanceEntries = remember(attendanceSheets, student.id) {
         attendanceSheets
             .sortedWith(compareByDescending<AttendanceSheetItem> { it.date }.thenByDescending { it.updatedAtMillis })
@@ -205,6 +202,111 @@ fun ParentPortalScreen(
             }
     }
 
+    ParentPortalContent(
+        sessionKey = student.id,
+        schoolName = schoolName.ifBlank { DEFAULT_CLASS_NAME },
+        standardName = standardName,
+        studentName = student.name,
+        customId = student.customId,
+        isCloudSource = false,
+        totalFees = student.totalFees,
+        paidFees = student.paidFees,
+        feeDueDate = student.feeDueDate,
+        attendanceEntries = attendanceEntries,
+        testCards = testCards,
+        currentThemeMode = currentThemeMode,
+        isDarkNow = isDarkNow,
+        onToggleTheme = onToggleTheme,
+        onLogout = onLogout,
+    )
+}
+
+@Composable
+fun ParentPortalScreen(
+    report: CloudParentReport,
+    currentThemeMode: ThemeMode,
+    isDarkNow: Boolean,
+    onToggleTheme: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    val attendanceEntries = remember(report.attendanceEntries) {
+        report.attendanceEntries.mapIndexed { idx, entry ->
+            ParentAttendanceEntry(
+                sheetId = "cloud_att_${idx}_${entry.date}_${entry.title}",
+                title = entry.title.ifBlank { "Attendance" },
+                subjectName = entry.subjectName,
+                date = entry.date,
+                status = entry.status,
+            )
+        }
+    }
+    val testCards = remember(report.testEntries) {
+        report.testEntries.mapIndexed { idx, test ->
+            val rows = test.rows.map { r ->
+                val grade = MarkGrade.entries.firstOrNull { it.name == r.gradeName } ?: MarkGrade.EMPTY
+                ParentSubjectMarkRow(
+                    subjectName = r.subjectName,
+                    displayScore = r.displayScore,
+                    maxMarks = r.maxMarks,
+                    percent = r.percent,
+                    grade = grade,
+                )
+            }
+            val scored = rows.count { it.displayScore.toDoubleOrNull() != null }
+            ParentTestCardData(
+                testId = "cloud_test_${idx}_${test.date}_${test.testName}",
+                testName = test.testName.ifBlank { "Test" },
+                date = test.date,
+                scoredCount = scored,
+                totalObtained = test.totalObtained,
+                totalMax = test.totalMax,
+                rows = rows,
+            )
+        }
+    }
+
+    ParentPortalContent(
+        sessionKey = "cloud_${report.customId}",
+        schoolName = report.schoolName.ifBlank { DEFAULT_CLASS_NAME },
+        standardName = report.standardName,
+        studentName = report.studentName,
+        customId = report.customId,
+        isCloudSource = true,
+        totalFees = report.totalFees,
+        paidFees = report.paidFees,
+        feeDueDate = report.feeDueDate,
+        attendanceEntries = attendanceEntries,
+        testCards = testCards,
+        currentThemeMode = currentThemeMode,
+        isDarkNow = isDarkNow,
+        onToggleTheme = onToggleTheme,
+        onLogout = onLogout,
+    )
+}
+
+@Composable
+private fun ParentPortalContent(
+    sessionKey: String,
+    schoolName: String,
+    standardName: String,
+    studentName: String,
+    customId: String,
+    isCloudSource: Boolean,
+    totalFees: Double,
+    paidFees: Double,
+    feeDueDate: String,
+    attendanceEntries: List<ParentAttendanceEntry>,
+    testCards: List<ParentTestCardData>,
+    currentThemeMode: ThemeMode,
+    isDarkNow: Boolean,
+    onToggleTheme: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    var selectedTab by rememberSaveable(sessionKey) { mutableIntStateOf(0) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
+
+    BackHandler { showLogoutDialog = true }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -230,7 +332,7 @@ fun ParentPortalScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (schoolName.isNotBlank()) "$schoolName • Parent View" else "Parent View • Read-only",
+                            text = "${schoolName.ifBlank { DEFAULT_CLASS_NAME }} • Parent View",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFFE0E7FF),
                             maxLines = 1,
@@ -238,7 +340,7 @@ fun ParentPortalScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = student.name,
+                            text = studentName,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -284,10 +386,13 @@ fun ParentPortalScreen(
                     if (standardName.isNotBlank()) {
                         HeaderPill(icon = null, text = standardName)
                     }
-                    if (student.customId.isNotBlank()) {
-                        HeaderPill(icon = Icons.Rounded.Badge, text = "ID: ${student.customId}")
+                    if (customId.isNotBlank()) {
+                        HeaderPill(icon = Icons.Rounded.Badge, text = "ID: $customId")
                     }
-                    HeaderPill(icon = Icons.Rounded.Lock, text = "View Only")
+                    HeaderPill(
+                        icon = Icons.Rounded.Lock,
+                        text = if (isCloudSource) "Live Cloud • View Only" else "View Only",
+                    )
                 }
             }
         }
@@ -361,7 +466,7 @@ fun ParentPortalScreen(
                 when (tab) {
                     0 -> ParentAttendanceTab(entries = attendanceEntries)
                     1 -> ParentMarksTab(testCards = testCards)
-                    2 -> ParentFeesTab(student = student)
+                    2 -> ParentFeesTab(totalFees = totalFees, paidFees = paidFees, feeDueDate = feeDueDate)
                 }
             }
         }
@@ -797,11 +902,15 @@ private fun ParentTestCard(card: ParentTestCardData) {
 }
 
 @Composable
-private fun ParentFeesTab(student: StudentItem) {
-    val hasFees = student.totalFees > 0.0
-    val pending = student.pendingFees
-    val paid = student.paidFees.coerceAtLeast(0.0)
-    val targetFraction = if (!hasFees) 0f else (paid / student.totalFees).toFloat().coerceIn(0f, 1f)
+private fun ParentFeesTab(
+    totalFees: Double,
+    paidFees: Double,
+    feeDueDate: String,
+) {
+    val hasFees = totalFees > 0.0
+    val pending = (totalFees - paidFees).coerceAtLeast(0.0)
+    val paid = paidFees.coerceAtLeast(0.0)
+    val targetFraction = if (!hasFees) 0f else (paid / totalFees).toFloat().coerceIn(0f, 1f)
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = tween(550, easing = FastOutSlowInEasing),
@@ -809,7 +918,14 @@ private fun ParentFeesTab(student: StudentItem) {
     )
     val pct = (targetFraction * 100f).roundToInt()
 
-    val (statusTitle, statusSub, statusBg, statusFg) = when (student.feeStatus) {
+    val feeStatus = when {
+        totalFees <= 0.0 -> FeeStatus.NOT_SET
+        pending <= 0.0 -> FeeStatus.PAID
+        paid > 0.0 -> FeeStatus.PARTIAL
+        else -> FeeStatus.UNPAID
+    }
+
+    val (statusTitle, statusSub, statusBg, statusFg) = when (feeStatus) {
         FeeStatus.PAID -> Quadruple(
             "All Fees Paid",
             "Thank you! There is no remaining balance.",
@@ -896,7 +1012,7 @@ private fun ParentFeesTab(student: StudentItem) {
                 ) {
                     StatTile(
                         label = "Total Fees",
-                        value = formatFeeAmount(student.totalFees),
+                        value = formatFeeAmount(totalFees),
                         valueColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
@@ -954,9 +1070,9 @@ private fun ParentFeesTab(student: StudentItem) {
                             trackColor = MaterialTheme.colorScheme.surfaceVariant,
                             strokeCap = StrokeCap.Round,
                         )
-                        if (student.feeDueDate.isNotBlank()) {
+                        if (feeDueDate.isNotBlank()) {
                             Text(
-                                text = "Due date / note: ${student.feeDueDate}",
+                                text = "Due date / note: $feeDueDate",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

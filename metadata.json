@@ -1,6 +1,6 @@
 {
-  "name": "Class Management",
-  "description": "Manage classes, students, attendance sheets, marks posters, and high-res shareable PNG exports saved offline on your phone.",
+  "name": "Educate Academy",
+  "description": "Educate Academy class management app for students, attendance, marks posters, fees, and cloud-synced parent portal access.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

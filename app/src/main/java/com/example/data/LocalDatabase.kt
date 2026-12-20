@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
@@ -99,6 +100,9 @@ interface ClassDao {
     @Query("SELECT * FROM cached_standards WHERE userId = :userId ORDER BY createdAtMillis ASC")
     fun observeStandards(userId: String): Flow<List<CachedStandardEntity>>
 
+    @Query("SELECT * FROM cached_standards WHERE userId = :userId ORDER BY createdAtMillis ASC")
+    suspend fun getAllStandards(userId: String): List<CachedStandardEntity>
+
     @Query("SELECT * FROM cached_standards WHERE userId = :userId AND id = :id LIMIT 1")
     suspend fun getStandardById(userId: String, id: String): CachedStandardEntity?
 
@@ -111,17 +115,32 @@ interface ClassDao {
     @Query("DELETE FROM cached_standards WHERE userId = :userId")
     suspend fun clearStandards(userId: String)
 
+    @Transaction
+    suspend fun replaceStandards(userId: String, items: List<CachedStandardEntity>) {
+        clearStandards(userId)
+        if (items.isNotEmpty()) upsertStandards(items)
+    }
+
     @Query("DELETE FROM cached_standards WHERE userId = :userId AND id = :id")
     suspend fun deleteStandard(userId: String, id: String)
 
     @Query("SELECT * FROM cached_subjects WHERE userId = :userId ORDER BY sortOrder ASC, name ASC")
     fun observeSubjects(userId: String): Flow<List<CachedSubjectEntity>>
 
+    @Query("SELECT * FROM cached_subjects WHERE userId = :userId ORDER BY sortOrder ASC, name ASC")
+    suspend fun getAllSubjects(userId: String): List<CachedSubjectEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSubjects(items: List<CachedSubjectEntity>)
 
     @Query("DELETE FROM cached_subjects WHERE userId = :userId")
     suspend fun clearSubjects(userId: String)
+
+    @Transaction
+    suspend fun replaceSubjects(userId: String, items: List<CachedSubjectEntity>) {
+        clearSubjects(userId)
+        if (items.isNotEmpty()) upsertSubjects(items)
+    }
 
     @Query("DELETE FROM cached_subjects WHERE userId = :userId AND id = :id")
     suspend fun deleteSubject(userId: String, id: String)
@@ -141,11 +160,23 @@ interface ClassDao {
     @Query("DELETE FROM cached_students WHERE userId = :userId")
     suspend fun clearStudents(userId: String)
 
+    @Transaction
+    suspend fun replaceStudents(userId: String, items: List<CachedStudentEntity>) {
+        clearStudents(userId)
+        if (items.isNotEmpty()) upsertStudents(items)
+    }
+
     @Query("DELETE FROM cached_students WHERE userId = :userId AND id = :id")
     suspend fun deleteStudent(userId: String, id: String)
 
     @Query("SELECT * FROM cached_attendance WHERE userId = :userId ORDER BY date DESC, updatedAtMillis DESC")
     fun observeAttendance(userId: String): Flow<List<CachedAttendanceEntity>>
+
+    @Query("SELECT * FROM cached_attendance WHERE userId = :userId ORDER BY date DESC, updatedAtMillis DESC")
+    suspend fun getAllAttendance(userId: String): List<CachedAttendanceEntity>
+
+    @Query("SELECT * FROM cached_attendance WHERE userId = :userId AND id = :id LIMIT 1")
+    suspend fun getAttendanceById(userId: String, id: String): CachedAttendanceEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAttendance(items: List<CachedAttendanceEntity>)
@@ -153,17 +184,35 @@ interface ClassDao {
     @Query("DELETE FROM cached_attendance WHERE userId = :userId")
     suspend fun clearAttendance(userId: String)
 
+    @Transaction
+    suspend fun replaceAttendance(userId: String, items: List<CachedAttendanceEntity>) {
+        clearAttendance(userId)
+        if (items.isNotEmpty()) upsertAttendance(items)
+    }
+
     @Query("DELETE FROM cached_attendance WHERE userId = :userId AND id = :id")
     suspend fun deleteAttendance(userId: String, id: String)
 
     @Query("SELECT * FROM cached_tests WHERE userId = :userId ORDER BY date DESC, updatedAtMillis DESC")
     fun observeTests(userId: String): Flow<List<CachedTestEntity>>
 
+    @Query("SELECT * FROM cached_tests WHERE userId = :userId ORDER BY date DESC, updatedAtMillis DESC")
+    suspend fun getAllTests(userId: String): List<CachedTestEntity>
+
+    @Query("SELECT * FROM cached_tests WHERE userId = :userId AND id = :id LIMIT 1")
+    suspend fun getTestById(userId: String, id: String): CachedTestEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTests(items: List<CachedTestEntity>)
 
     @Query("DELETE FROM cached_tests WHERE userId = :userId")
     suspend fun clearTests(userId: String)
+
+    @Transaction
+    suspend fun replaceTests(userId: String, items: List<CachedTestEntity>) {
+        clearTests(userId)
+        if (items.isNotEmpty()) upsertTests(items)
+    }
 
     @Query("DELETE FROM cached_tests WHERE userId = :userId AND id = :id")
     suspend fun deleteTest(userId: String, id: String)

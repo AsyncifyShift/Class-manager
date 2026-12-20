@@ -33,6 +33,9 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Book
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -67,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.DEFAULT_CLASS_NAME
 import com.example.data.FeeStats
 import com.example.data.StandardItem
 import com.example.data.ThemeMode
@@ -84,6 +88,10 @@ fun HomeScreen(
     snapshot: ClassDataSnapshot,
     currentThemeMode: ThemeMode,
     isDarkNow: Boolean,
+    isCloudSignedIn: Boolean = false,
+    cloudSynced: Boolean = false,
+    isMigrating: Boolean = false,
+    syncError: String? = null,
     onToggleTheme: () -> Unit,
     onSwitchAccount: () -> Unit,
     onOpenProfile: () -> Unit,
@@ -98,7 +106,7 @@ fun HomeScreen(
     var deletingStandard by remember { mutableStateOf<StandardItem?>(null) }
 
     val teacherName = snapshot.profile?.displayName?.ifBlank { "Teacher" } ?: "Teacher"
-    val schoolName = snapshot.profile?.schoolName.orEmpty()
+    val schoolName = snapshot.profile?.schoolName?.ifBlank { DEFAULT_CLASS_NAME } ?: DEFAULT_CLASS_NAME
     val overallFeeStats = remember(snapshot.students) { computeFeeStats(snapshot.students) }
     val standardSummaries = remember(
         snapshot.standards,
@@ -165,7 +173,7 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (schoolName.isNotBlank()) schoolName else "Class Management",
+                                text = schoolName,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFFE0E7FF),
                                 maxLines = 1,
@@ -222,7 +230,14 @@ fun HomeScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Local Storage Pill
+                    // Cloud / Local Storage Status Pill
+                    val (statusIcon, statusText) = when {
+                        isMigrating -> Icons.Rounded.CloudSync to "Syncing to Cloud..."
+                        isCloudSignedIn && cloudSynced -> Icons.Rounded.CloudDone to "Cloud synced • $schoolName"
+                        isCloudSignedIn && syncError != null -> Icons.Rounded.CloudOff to "Sync paused • Saved offline"
+                        isCloudSignedIn -> Icons.Rounded.CloudSync to "Connecting to Cloud..."
+                        else -> Icons.Rounded.PhoneAndroid to "Saved on this phone"
+                    }
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color.White.copy(alpha = 0.18f),
@@ -232,16 +247,18 @@ fun HomeScreen(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PhoneAndroid,
+                                imageVector = statusIcon,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Saved on this phone",
+                                text = statusText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
